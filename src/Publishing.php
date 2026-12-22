@@ -1,0 +1,323 @@
+<?php
+/** Local M3 candidate. No public publishing endpoint. */
+namespace WPAuto\Connector;
+
+use WPAuto\Connector\OAuth\BearerRequestContext;
+use WPAuto\Connector\Pairing\ConnectionSettings;
+use WPAuto\Connector\Grants\LocalGrantRepository;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Publishing {
+	public const TOOLS = array( 'wp-auto/publish-prepare', 'wp-auto/publish-status', 'wp-auto/publish-cancel' );
+	public const SCOPES = array( 'mcp:read', 'mcp:publish' );
+	private const HOOK = 'wp_auto_connector_publish_due';
+	private const ROUTE = 'wp_auto_connector_review';
+	private string $table;
+
+	public function __construct( private BearerRequestContext $context ) {
+		global $wpdb;
+		$this->table = $wpdb->prefix . 'wp_auto_connector_intents';
+	}
+
+	public static function enabled(): bool {
+		return defined( 'WP_AUTO_CONNECTOR_M3_CLIENT' ) && function_exists( 'wp_get_environment_type' )
+			&& 'local' === wp_get_environment_type()
+			&& is_string( WP_AUTO_CONNECTOR_M3_CLIENT )
+			&& 1 === preg_match( '/^wpauto-chatgpt-publish-[a-z0-9-]{1,64}$/D', WP_AUTO_CONNECTOR_M3_CLIENT );
+	}
+
+	public static function check_client( string $client, array $scopes ): void {
+		if ( in_array( 'mcp:publish', $scopes, true ) || str_starts_with( $client, 'wpauto-chatgpt-publish-' ) ) {
+			if ( ! self::enabled() || WP_AUTO_CONNECTOR_M3_CLIENT !== $client || self::SCOPES !== $scopes ) {
+				throw new \RuntimeException( 'invalid_publish_profile' );
+			}
+		}
+	}
+
+	/** Explicit opt-in only. Never create tables at service startup. */
+	public function install(): void {
+		global $wpdb;
+		if ( ! self::enabled() || ! current_user_can( 'manage_options' ) ) {
+			throw new \RuntimeException( 'disabled' );
+		}
+		$wpdb->query( "CREATE TABLE IF NOT EXISTS {$this->table} (
+			ref char(36) PRIMARY KEY, article bigint unsigned NOT NULL,
+			state varchar(20) NOT NULL, payload longtext NOT NULL, KEY article_state (article,state)
+		) ENGINE=InnoDB " . $wpdb->get_charset_collate() );
+	}
+
+	public function register(): void {
+		add_action( 'wp_abilities_api_init', array( $this, 'abilities' ) );
+		add_action( 'admin_post_' . self::ROUTE, array( $this, 'review' ) );
+		add_action( 'admin_post_nopriv_' . self::ROUTE, 'auth_redirect' );
+		add_action( self::HOOK, array( $this, 'due' ) );
+	}
+
+	public function abilities(): void {
+		$ref = array( 'type' => 'string', 'format' => 'uuid' );
+		$schema = array(
+			'id' => array( 'type' => 'integer', 'minimum' => 1 ),
+			'operation' => array( 'type' => 'string', 'enum' => array( 'publish', 'schedule', 'update' ) ),
+			'utc' => array( 'type' => 'integer', 'minimum' => 1 ),
+			'title' => array( 'type' => 'string', 'maxLength' => 250 ),
+			'content' => array( 'type' => 'string', 'maxLength' => 50000 ),
+		);
+		$labels = array(
+			__( 'Prepare a publication preview for owner review', 'wepuu-auto-connector' ),
+			__( 'Read publication request status', 'wepuu-auto-connector' ),
+			__( 'Cancel an unconfirmed request', 'wepuu-auto-connector' ),
+		);
+		foreach ( self::TOOLS as $i => $name ) {
+			wp_register_ability( $name, array(
+				'label' => $labels[ $i ], 'description' => $labels[ $i ], 'category' => 'wp-auto-content',
+				'input_schema' => array(
+					'type' => 'object', 'additionalProperties' => false,
+					'properties' => $i ? array( 'ref' => $ref ) : $schema,
+					'required' => $i ? array( 'ref' ) : array( 'id', 'operation' ),
+				),
+				'permission_callback' => fn() => null !== $this->binding(),
+				'execute_callback' => function ( $input ) use ( $i ) {
+					try {
+						return $this->tool( $i, $input );
+					} catch ( \Throwable $e ) {
+						return new \WP_Error( 'wp_auto_connector_review_denied', __( 'Publication request unavailable.', 'wepuu-auto-connector' ) );
+					}
+				},
+				'meta' => array( 'annotations' => array( 'readonly' => 1 === $i, 'destructive' => 2 === $i, 'idempotent' => 0 !== $i ) ),
+			) );
+		}
+	}
+
+	private function binding(): ?array {
+		$b = $this->context->identity();
+		if ( ! self::enabled() || ! $b || WP_AUTO_CONNECTOR_M3_CLIENT !== $b['client_id']
+			|| self::SCOPES !== $b['scopes'] || get_current_user_id() !== $b['user_id'] ) {
+			return null;
+		}
+		unset( $b['jti'] );
+		$site = ( new ConnectionSettings() )->load();
+		if ( ! $site ) {
+			return null;
+		}
+		$b['site'] = array_intersect_key( $site, array_flip( array( 'tenant_id','site_id','resource','site_key_kid','platform_issuer' ) ) );
+		return $this->active( $b ) ? $b : null;
+	}
+
+	private function active( array $b ): bool {
+		$settings = new ConnectionSettings();
+		$grant = ( new LocalGrantRepository() )->find_active( $b['grant_id'], $settings );
+		$site = $settings->load();
+		return self::enabled() && $grant && $site && $b['site'] === array_intersect_key( $site, $b['site'] )
+			&& $grant['user_id'] === $b['user_id'] && $grant['client_id'] === $b['client_id']
+			&& WP_AUTO_CONNECTOR_M3_CLIENT === $b['client_id'] && self::SCOPES === $grant['scopes'];
+	}
+
+	private function snapshot( int $id, int $actor ): array {
+		clean_post_cache( $id );
+		$p = get_post( $id );
+		if ( ! $p || 'post' !== $p->post_type || $p->post_password || ! user_can( $actor, 'publish_posts' )
+			|| ! user_can( $actor, 'edit_post', $id ) || ! get_userdata( $actor ) ) {
+			throw new \RuntimeException( 'denied' );
+		}
+		$terms = wp_get_object_terms( $id, array( 'category','post_tag' ), array( 'fields' => 'tt_ids' ) );
+		if ( is_wp_error( $terms ) ) {
+			throw new \RuntimeException( 'terms' );
+		}
+		sort( $terms );
+		return array(
+			'site' => home_url(), 'blog' => get_current_blog_id(), 'id' => $id, 'status' => $p->post_status,
+			'author' => $p->post_author, 'slug' => $p->post_name, 'title' => $p->post_title,
+			'content' => $p->post_content, 'excerpt' => $p->post_excerpt, 'modified' => $p->post_modified_gmt,
+			'terms' => $terms, 'image' => get_post_thumbnail_id( $id ), 'timezone' => wp_timezone_string(),
+			'seo_title' => get_post_meta( $id, 'rank_math_title', true ),
+			'seo_description' => get_post_meta( $id, 'rank_math_description', true ),
+		);
+	}
+
+	private function read( string $ref ): array {
+		global $wpdb;
+		if ( ! wp_is_uuid( $ref, 4 ) ) {
+			throw new \RuntimeException( 'ref' );
+		}
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$this->table} WHERE ref=%s", $ref ), ARRAY_A );
+		if ( ! $row ) {
+			throw new \RuntimeException( 'missing' );
+		}
+		return json_decode( $row['payload'], true, 32, JSON_THROW_ON_ERROR ) + array( 'ref' => $ref, 'state' => $row['state'] );
+	}
+
+	private function move( array $r, string $state ): bool {
+		global $wpdb;
+		return 1 === $wpdb->update( $this->table, array( 'state' => $state ), array( 'ref' => $r['ref'], 'state' => $r['state'] ) );
+	}
+
+	private function tool( int $i, array $args ): array {
+		global $wpdb;
+		$b = $this->binding();
+		if ( ! $b ) {
+			throw new \RuntimeException( 'denied' );
+		}
+		if ( 0 === $i ) {
+			$id = $args['id'];
+			$before = $this->snapshot( $id, $b['user_id'] );
+			$op = $args['operation'];
+			$at = $args['utc'] ?? 0;
+			$changes = array_intersect_key( $args, array( 'title'=>1, 'content'=>1 ) );
+			if ( ( 'update' === $op ? 'publish' : 'draft' ) !== $before['status']
+				|| ( 'update' === $op ) !== (bool) $changes
+				|| ( 'schedule' === $op ? $at <= time() : 0 !== $at ) ) {
+				throw new \RuntimeException( 'invalid_operation' );
+			}
+			foreach ( $changes as $key => $text ) {
+				$text = 'title' === $key ? sanitize_text_field( $text ) : wp_kses_post( $text );
+				if ( '' === trim( $text ) ) {
+					throw new \RuntimeException( 'empty' );
+				}
+				$changes[ $key ] = $text;
+			}
+			$ref = wp_generate_uuid4();
+			$payload = compact( 'before','op','at','changes','b' ) + array( 'expires' => time() + 300 );
+			if ( 1 !== $wpdb->insert( $this->table, array( 'ref'=>$ref, 'article'=>$id, 'state'=>'pending', 'payload'=>wp_json_encode( $payload ) ) ) ) {
+				throw new \RuntimeException( 'storage' );
+			}
+		} else {
+			$ref = $args['ref'];
+		}
+		$r = $this->read( $ref );
+		if ( $r['b'] !== $b ) {
+			throw new \RuntimeException( 'binding' );
+		}
+		if ( 'pending' === $r['state'] && ( 2 === $i || $r['expires'] <= time() ) ) {
+			$this->move( $r, 2 === $i ? 'cancelled' : 'expired' );
+			$r = $this->read( $ref );
+		}
+		$result = array( 'ref'=>$ref, 'status'=>$r['state'], 'utc'=>$r['at'] );
+		if ( 'pending' === $r['state'] ) {
+			$result['review_url'] = add_query_arg( array( 'action'=>self::ROUTE, 'ref'=>$ref ), admin_url( 'admin-post.php' ) );
+		} elseif ( 'published' === $r['state'] && 'publish' === get_post_status( $r['before']['id'] ) ) {
+			$result['link'] = get_permalink( $r['before']['id'] );
+		}
+		return $result;
+	}
+
+	/** Only an authenticated station form can take a pending request to execution. */
+	public function review(): void {
+		nocache_headers();
+		header( 'Referrer-Policy: no-referrer' );
+		header( "Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'" );
+		$ref = sanitize_text_field( wp_unslash( $_GET['ref'] ?? '' ) );
+		try {
+			$r = $this->read( $ref );
+			if ( ! is_user_logged_in() || get_current_user_id() !== $r['b']['user_id'] || ! $this->active( $r['b'] ) ) {
+				throw new \RuntimeException( 'identity' );
+			}
+			if ( 'POST' === $_SERVER['REQUEST_METHOD'] ) {
+				check_admin_referer( self::ROUTE . $ref );
+				$choice = sanitize_key( $_POST['choice'] ?? '' );
+				if ( 'cancel' === $choice && in_array( $r['state'], array( 'pending','scheduled' ), true ) ) {
+					$this->move( $r, 'cancelled' );
+				} elseif ( 'approve' === $choice ) {
+					$this->execute( $ref, false );
+				}
+				$r = $this->read( $ref );
+			}
+			echo '<h1>' . esc_html( $r['state'] ) . '</h1>';
+			if ( ! in_array( $r['state'], array( 'pending','scheduled' ), true ) ) {
+				exit;
+			}
+			$preview = array( 'operation'=>$r['op'], 'current'=>$r['before'], 'changes'=>$r['changes'] );
+			if ( $r['at'] ) {
+				$preview['when'] = wp_date( DATE_ATOM, $r['at'] );
+			}
+			echo '<pre>' . esc_html( wp_json_encode( $preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ) ) . '</pre><form method="post">';
+			wp_nonce_field( self::ROUTE . $ref );
+			if ( 'pending' === $r['state'] ) {
+				echo '<button name="choice" value="approve">' . esc_html__( 'Confirm this public change', 'wepuu-auto-connector' ) . '</button>';
+			}
+			echo '<button name="choice" value="cancel">' . esc_html__( 'Cancel', 'wepuu-auto-connector' ) . '</button></form>';
+			exit;
+		} catch ( \Throwable $e ) {
+			wp_die( esc_html__( 'Request unavailable.', 'wepuu-auto-connector' ), '', array( 'response'=>403 ) );
+		}
+	}
+
+	public function due( string $ref ): void {
+		$this->execute( $ref, true );
+	}
+
+	private function execute( string $ref, bool $due ): void {
+		global $wpdb;
+		$r = $this->read( $ref );
+		$id = $r['before']['id'];
+		$actor = $r['b']['user_id'];
+		if ( ( $due ? 'scheduled' : 'pending' ) !== $r['state'] || ( $due && $r['at'] > time() ) ) {
+			return;
+		}
+		if ( ! $due && ( time() >= $r['expires'] || ! $this->active( $r['b'] ) || $actor !== get_current_user_id() ) ) {
+			$this->move( $r, 'expired' );
+			return;
+		}
+		if ( ! $this->move( $r, 'executing' ) ) {
+			return;
+		}
+		$r['state'] = 'executing';
+		$next = 'paused';
+		$previous = get_current_user_id();
+		$started = false;
+		try {
+			wp_set_current_user( $actor );
+			if ( ! $wpdb->query( 'START TRANSACTION' ) && $wpdb->last_error ) {
+				throw new \RuntimeException( 'transaction' );
+			}
+			$started = true;
+			$locked = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE ID=%d FOR UPDATE", $id ) );
+			if ( (int) $locked !== $id || $r['before'] !== $this->snapshot( $id, $actor ) ) {
+				return;
+			}
+			if ( ! $due && 'schedule' === $r['op'] ) {
+				if ( $r['at'] > time() && true === wp_schedule_single_event( $r['at'], self::HOOK, array( $ref ), true ) ) {
+					$next = 'scheduled';
+				}
+			} else {
+				$fields = array( 'ID'=>$id, 'post_status'=>'publish' );
+				foreach ( $r['changes'] as $key => $value ) {
+					$fields[ 'post_' . $key ] = $value;
+				}
+				$next = 'unknown';
+				$result = wp_update_post( wp_slash( $fields ), true );
+				if ( is_wp_error( $result ) || $result !== $id ) {
+					return;
+				}
+				$after = $this->snapshot( $id, $actor );
+				if ( 'publish' !== $after['status'] ) {
+					return;
+				}
+				foreach ( array( 'title','content','excerpt','terms','image','seo_title','seo_description' ) as $field ) {
+					if ( $after[ $field ] !== ( $r['changes'][ $field ] ?? $r['before'][ $field ] ) ) {
+						return;
+					}
+				}
+				$next = 'published';
+			}
+			if ( ! $this->move( $r, $next ) || false === $wpdb->query( 'COMMIT' ) ) {
+				$next = 'unknown';
+				return;
+			}
+			$started = false;
+		} catch ( \Throwable $e ) {
+			$next = 'unknown' === $next ? 'unknown' : 'paused';
+		} finally {
+			if ( $started ) {
+				$wpdb->query( 'ROLLBACK' );
+				clean_post_cache( $id );
+				wp_cache_delete( 'cron', 'options' );
+				wp_cache_delete( 'alloptions', 'options' );
+			}
+			if ( in_array( $next, array( 'paused','unknown' ), true ) ) {
+				$this->move( $r, $next );
+			}
+			wp_set_current_user( $previous );
+		}
+	}
+}

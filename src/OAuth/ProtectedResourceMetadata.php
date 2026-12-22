@@ -113,7 +113,7 @@ final class ProtectedResourceMetadata {
 		return array(
 			'resource'                 => $connection['resource'],
 			'authorization_servers'    => array( $connection['platform_issuer'] ),
-			'scopes_supported'         => self::SCOPES,
+			'scopes_supported'         => \WPAuto\Connector\Publishing::enabled() ? array_merge( self::SCOPES, array( 'mcp:publish' ) ) : self::SCOPES,
 			'bearer_methods_supported' => array( 'header' ),
 		);
 	}

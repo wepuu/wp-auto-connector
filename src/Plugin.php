@@ -109,6 +109,9 @@ final class Plugin {
 	 */
 	public function boot(): void {
 		$bearer_context = new BearerRequestContext();
+		if ( Publishing::enabled() ) {
+			( new Publishing( $bearer_context ) )->register();
+		}
 		( new AbilityScopeGate( $bearer_context ) )->register();
 		( new BearerAuthenticator( $bearer_context ) )->register();
 		( new ProtectedResourceMetadata() )->register();

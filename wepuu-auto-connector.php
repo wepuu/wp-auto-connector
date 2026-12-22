@@ -131,6 +131,7 @@ if ( WPAuto\Connector\Mcp\McpAdapterLoader::load() ) {
 }
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Mcp/McpServerRegistrar.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Admin/AdminPage.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Publishing.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Plugin.php';
 
 register_activation_hook( __FILE__, array( 'WPAuto\\Connector\\Plugin', 'activate' ) );

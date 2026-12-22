@@ -119,6 +119,7 @@ final class ConsentRequestVerifier {
 		) {
 			throw new \RuntimeException( 'invalid_consent_claims' );
 		}
+		\WPAuto\Connector\Publishing::check_client( self::client_id( $claims['client_id'] ), self::scopes( $claims['scope'] ) );
 
 		return array(
 			'tenant_id'       => self::tenant_id( $claims['tenant_id'] ),
@@ -243,6 +244,9 @@ final class ConsentRequestVerifier {
 	 * @throws \RuntimeException When a scope is unknown, duplicated, or out of order.
 	 */
 	private static function scopes( mixed $value ): array {
+		if ( \WPAuto\Connector\Publishing::enabled() && \WPAuto\Connector\Publishing::SCOPES === $value ) {
+			return $value;
+		}
 		if ( ! is_array( $value ) || array_values( array_intersect( self::SCOPES, $value ) ) !== $value || count( array_unique( $value ) ) !== count( $value ) || array() === $value ) {
 			throw new \RuntimeException( 'invalid_scope' );
 		}

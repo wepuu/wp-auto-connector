@@ -108,6 +108,7 @@ final class McpServerRegistrar {
 				TaxonomyAssignAbility::NAME,
 				SeoGetAbility::NAME,
 				SeoUpdateAbility::NAME,
+				...( \WPAuto\Connector\Publishing::enabled() ? \WPAuto\Connector\Publishing::TOOLS : array() ),
 			),
 			array(),
 			array(),

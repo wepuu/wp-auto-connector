@@ -104,6 +104,7 @@ final class AccessTokenVerifier {
 		$jti       = $this->opaque_claim( $claims, 'jti' );
 		$client_id = $this->client_claim( $claims );
 		$scopes    = $this->scopes( $claims['scope'] ?? null );
+		\WPAuto\Connector\Publishing::check_client( $client_id, $scopes );
 		$this->times( $claims, $now );
 
 		if ( $this->revocations->denies_token_hash( hash( 'sha256', $jti ) ) ) {
@@ -229,6 +230,9 @@ final class AccessTokenVerifier {
 		$scopes = explode( ' ', $value );
 		if ( count( $scopes ) !== count( array_unique( $scopes ) ) ) {
 			throw new \RuntimeException( 'invalid_scope' );
+		}
+		if ( in_array( 'mcp:publish', $scopes, true ) && \WPAuto\Connector\Publishing::enabled() && \WPAuto\Connector\Publishing::SCOPES === $scopes ) {
+			return $scopes;
 		}
 		$canonical = array_values( array_intersect( self::SCOPES, $scopes ) );
 		if ( $canonical !== $scopes ) {
