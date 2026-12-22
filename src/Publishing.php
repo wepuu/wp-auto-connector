@@ -45,6 +45,10 @@ final class Publishing {
 			ref char(36) PRIMARY KEY, article bigint unsigned NOT NULL,
 			state varchar(20) NOT NULL, payload longtext NOT NULL, KEY article_state (article,state)
 		) ENGINE=InnoDB " . $wpdb->get_charset_collate() );
+		if ( $wpdb->last_error ) {
+			throw new \RuntimeException( 'intent_schema' );
+		}
+		update_option( 'wp_auto_connector_intents_ready', 1, false );
 	}
 
 	public function register(): void {
@@ -52,6 +56,28 @@ final class Publishing {
 		add_action( 'admin_post_' . self::ROUTE, array( $this, 'review' ) );
 		add_action( 'admin_post_nopriv_' . self::ROUTE, 'auth_redirect' );
 		add_action( self::HOOK, array( $this, 'due' ) );
+		add_action( 'post_updated', array( $this, 'invalidate' ) );
+		add_action( 'set_object_terms', array( $this, 'invalidate' ) );
+		foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
+			add_action( $hook, array( $this, 'meta_changed' ), 10, 3 );
+		}
+	}
+
+	public function meta_changed( $meta_id, int $id, string $key ): void {
+		if ( in_array( $key, array( '_thumbnail_id', 'rank_math_title', 'rank_math_description' ), true ) ) {
+			$this->invalidate( $id );
+		}
+	}
+
+	/** A changed version cannot become valid again by restoring its previous text. */
+	public function invalidate( int $id ): void {
+		global $wpdb;
+		if ( ! get_option( 'wp_auto_connector_intents_ready' ) || 'post' !== get_post_type( $id ) ) {
+			return;
+		}
+		$wpdb->query( $wpdb->prepare(
+			"UPDATE {$this->table} SET state='paused' WHERE article=%d AND state IN ('pending','scheduled')", $id
+		) );
 	}
 
 	public function abilities(): void {
@@ -91,7 +117,7 @@ final class Publishing {
 
 	private function binding(): ?array {
 		$b = $this->context->identity();
-		if ( ! self::enabled() || ! $b || WP_AUTO_CONNECTOR_M3_CLIENT !== $b['client_id']
+		if ( ! self::enabled() || ! get_option( 'wp_auto_connector_intents_ready' ) || ! $b || WP_AUTO_CONNECTOR_M3_CLIENT !== $b['client_id']
 			|| self::SCOPES !== $b['scopes'] || get_current_user_id() !== $b['user_id'] ) {
 			return null;
 		}
@@ -193,7 +219,7 @@ final class Publishing {
 			$r = $this->read( $ref );
 		}
 		$result = array( 'ref'=>$ref, 'status'=>$r['state'], 'utc'=>$r['at'] );
-		if ( 'pending' === $r['state'] ) {
+		if ( in_array( $r['state'], array( 'pending', 'scheduled' ), true ) ) {
 			$result['review_url'] = add_query_arg( array( 'action'=>self::ROUTE, 'ref'=>$ref ), admin_url( 'admin-post.php' ) );
 		} elseif ( 'published' === $r['state'] && 'publish' === get_post_status( $r['before']['id'] ) ) {
 			$result['link'] = get_permalink( $r['before']['id'] );
@@ -201,7 +227,7 @@ final class Publishing {
 		return $result;
 	}
 
-	/** Only an authenticated station form can take a pending request to execution. */
+	/** Only an authenticated site form can take a pending request to execution. */
 	public function review(): void {
 		nocache_headers();
 		header( 'Referrer-Policy: no-referrer' );
@@ -209,7 +235,9 @@ final class Publishing {
 		$ref = sanitize_text_field( wp_unslash( $_GET['ref'] ?? '' ) );
 		try {
 			$r = $this->read( $ref );
-			if ( ! is_user_logged_in() || get_current_user_id() !== $r['b']['user_id'] || ! $this->active( $r['b'] ) ) {
+			if ( ! is_user_logged_in() || get_current_user_id() !== $r['b']['user_id']
+				|| ! current_user_can( 'edit_post', $r['before']['id'] )
+				|| ( 'scheduled' !== $r['state'] && ! $this->active( $r['b'] ) ) ) {
 				throw new \RuntimeException( 'identity' );
 			}
 			if ( 'POST' === $_SERVER['REQUEST_METHOD'] ) {
@@ -222,15 +250,40 @@ final class Publishing {
 				}
 				$r = $this->read( $ref );
 			}
-			echo '<h1>' . esc_html( $r['state'] ) . '</h1>';
+			echo '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><h1>' . esc_html( $r['state'] ) . '</h1>';
 			if ( ! in_array( $r['state'], array( 'pending','scheduled' ), true ) ) {
 				exit;
 			}
-			$preview = array( 'operation'=>$r['op'], 'current'=>$r['before'], 'changes'=>$r['changes'] );
+			$before = $r['before'];
+			$labels = array(
+				'publish' => __( 'Publish now', 'wepuu-auto-connector' ),
+				'update' => __( 'Update published post', 'wepuu-auto-connector' ),
+				'schedule' => __( 'Schedule publication', 'wepuu-auto-connector' ),
+			);
+			echo '<h2>' . esc_html( $labels[ $r['op'] ] ) . '</h2>';
+			echo '<p>' . esc_html( $before['site'] . ' · #' . $before['id'] . ' · ' . $before['modified'] . ' UTC' ) . '</p>';
 			if ( $r['at'] ) {
-				$preview['when'] = wp_date( DATE_ATOM, $r['at'] );
+				$zone = new \DateTimeZone( $before['timezone'] );
+				echo '<p>' . esc_html( wp_date( DATE_ATOM, $r['at'], $zone ) . ' · ' . $before['timezone'] ) . '</p>';
 			}
-			echo '<pre>' . esc_html( wp_json_encode( $preview, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE ) ) . '</pre><form method="post">';
+			foreach ( array(
+				'title' => __( 'Title', 'wepuu-auto-connector' ),
+				'content' => __( 'Content', 'wepuu-auto-connector' ),
+				'excerpt' => __( 'Excerpt', 'wepuu-auto-connector' ),
+				'image' => __( 'Featured image ID', 'wepuu-auto-connector' ),
+				'seo_title' => __( 'SEO title', 'wepuu-auto-connector' ),
+				'seo_description' => __( 'SEO description', 'wepuu-auto-connector' ),
+				'terms' => __( 'Category and tag IDs', 'wepuu-auto-connector' ),
+			) as $field => $label ) {
+				$old = $before[ $field ];
+				echo '<h3>' . esc_html( $label ) . '</h3>';
+				echo '<div>' . nl2br( esc_html( is_array( $old ) ? implode( ', ', $old ) : (string) $old ) ) . '</div>';
+				if ( isset( $r['changes'][ $field ] ) ) {
+					echo '<h4>' . esc_html__( 'Proposed replacement', 'wepuu-auto-connector' ) . '</h4>';
+					echo '<div>' . nl2br( esc_html( $r['changes'][ $field ] ) ) . '</div>';
+				}
+			}
+			echo '<form method="post">';
 			wp_nonce_field( self::ROUTE . $ref );
 			if ( 'pending' === $r['state'] ) {
 				echo '<button name="choice" value="approve">' . esc_html__( 'Confirm this public change', 'wepuu-auto-connector' ) . '</button>';
@@ -267,12 +320,12 @@ final class Publishing {
 		$started = false;
 		try {
 			wp_set_current_user( $actor );
-			if ( ! $wpdb->query( 'START TRANSACTION' ) && $wpdb->last_error ) {
+			if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
 				throw new \RuntimeException( 'transaction' );
 			}
 			$started = true;
 			$locked = $wpdb->get_var( $wpdb->prepare( "SELECT ID FROM $wpdb->posts WHERE ID=%d FOR UPDATE", $id ) );
-			if ( (int) $locked !== $id || $r['before'] !== $this->snapshot( $id, $actor ) ) {
+			if ( (int) $locked !== $id || ( ! $due && ! $this->active( $r['b'] ) ) || $r['before'] !== $this->snapshot( $id, $actor ) ) {
 				return;
 			}
 			if ( ! $due && 'schedule' === $r['op'] ) {
