@@ -53,8 +53,18 @@ final class Publishing {
 
 	public function register(): void {
 		add_action( 'wp_abilities_api_init', array( $this, 'abilities' ) );
+		add_filter( 'rest_post_dispatch', array( ReviewCard::class, 'decorate' ), 50, 3 );
+		add_filter( 'rest_pre_dispatch', function ( $result, $server, $request ) {
+			return $this->binding() ? ReviewCard::template( $result, $server, $request ) : $result;
+		}, 20, 3 );
 		add_action( 'admin_post_' . self::ROUTE, array( $this, 'review' ) );
-		add_action( 'admin_post_nopriv_' . self::ROUTE, 'auth_redirect' );
+		add_action( 'admin_post_nopriv_' . self::ROUTE, static function () {
+			if ( isset( $_GET['embedded'] ) ) {
+				nocache_headers();
+				exit( esc_html__( 'Open the WordPress review link to sign in and confirm.', 'wepuu-auto-connector' ) );
+			}
+			auth_redirect();
+		} );
 		add_action( self::HOOK, array( $this, 'due' ) );
 		add_action( 'post_updated', array( $this, 'invalidate' ) );
 		add_action( 'set_object_terms', array( $this, 'invalidate' ) );
@@ -231,7 +241,9 @@ final class Publishing {
 	public function review(): void {
 		nocache_headers();
 		header( 'Referrer-Policy: no-referrer' );
-		header( "Content-Security-Policy: default-src 'none'; form-action 'self'; frame-ancestors 'none'" );
+		$frame = isset( $_GET['embedded'] ) && '1' === $_GET['embedded'];
+		$ancestors = $frame ? 'https://chatgpt.com https://*.web-sandbox.oaiusercontent.com' : "'none'";
+		header( "Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors " . $ancestors );
 		$ref = sanitize_text_field( wp_unslash( $_GET['ref'] ?? '' ) );
 		try {
 			$r = $this->read( $ref );
@@ -309,6 +321,10 @@ final class Publishing {
 		}
 		if ( ! $due && ( time() >= $r['expires'] || ! $this->active( $r['b'] ) || $actor !== get_current_user_id() ) ) {
 			$this->move( $r, 'expired' );
+			return;
+		}
+		if ( ! $due && ( ! PublishingCheck::active( $r['b'] ) || time() >= $r['expires'] ) ) {
+			$this->move( $r, 'blocked' );
 			return;
 		}
 		if ( ! $this->move( $r, 'executing' ) ) {
