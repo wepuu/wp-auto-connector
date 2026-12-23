@@ -4,7 +4,7 @@ namespace WPAuto\Connector;
 defined( 'ABSPATH' ) || exit;
 
 final class ReviewCard {
-	private const URI = 'ui://wpauto/m3-review.html';
+	private const URI = 'ui://wpauto/m3-review-v2.html';
 
 	/** Keep the adapter's authentication, session checks and tool output. */
 	public static function decorate( $response, $server, $request ) {
@@ -61,6 +61,10 @@ final class ReviewCard {
 		}
 		$base = admin_url( 'admin-post.php?action=wp_auto_connector_review&ref=' );
 		$host = wp_parse_url( $base, PHP_URL_SCHEME ) . '://' . wp_parse_url( $base, PHP_URL_HOST );
+		$port = wp_parse_url( $base, PHP_URL_PORT );
+		if ( $port ) {
+			$host .= ':' . $port;
+		}
 		$card = str_replace( '__BASE__', wp_json_encode( $base, JSON_HEX_TAG ), file_get_contents( __DIR__ . '/review.html' ) );
 		$meta = array(
 			'ui'=>array( 'csp'=>array( 'frameDomains'=>array( $host ), 'connectDomains'=>array(), 'resourceDomains'=>array() ) ),

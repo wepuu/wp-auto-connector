@@ -2313,5 +2313,8 @@ namespace {
 	require_once dirname( __DIR__ ) . '/vendor/wp-auto-mcp-runtime/autoload.php';
 	require_once dirname( __DIR__ ) . '/src/Mcp/McpErrorHandler.php';
 	require_once dirname( __DIR__ ) . '/src/Mcp/McpServerRegistrar.php';
+	require_once dirname( __DIR__ ) . '/src/PublishingCheck.php';
+	require_once dirname( __DIR__ ) . '/src/ReviewCard.php';
+	require_once dirname( __DIR__ ) . '/src/Publishing.php';
 	require_once dirname( __DIR__ ) . '/src/Plugin.php';
 }

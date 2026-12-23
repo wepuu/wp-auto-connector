@@ -58,13 +58,7 @@ final class Publishing {
 			return $this->binding() ? ReviewCard::template( $result, $server, $request ) : $result;
 		}, 20, 3 );
 		add_action( 'admin_post_' . self::ROUTE, array( $this, 'review' ) );
-		add_action( 'admin_post_nopriv_' . self::ROUTE, static function () {
-			if ( isset( $_GET['embedded'] ) ) {
-				nocache_headers();
-				exit( esc_html__( 'Open the WordPress review link to sign in and confirm.', 'wepuu-auto-connector' ) );
-			}
-			auth_redirect();
-		} );
+		add_action( 'admin_post_nopriv_' . self::ROUTE, array( $this, 'login' ) );
 		add_action( self::HOOK, array( $this, 'due' ) );
 		add_action( 'post_updated', array( $this, 'invalidate' ) );
 		add_action( 'set_object_terms', array( $this, 'invalidate' ) );
@@ -237,13 +231,52 @@ final class Publishing {
 		return $result;
 	}
 
-	/** Only an authenticated site form can take a pending request to execution. */
-	public function review(): void {
+	/**
+	 * Only fixed local assets may run in the site-owned frame.
+	 *
+	 * @param bool   $frame  Allow the approved frame ancestors.
+	 * @param string $script Fixed session helper for signed-out visitors only.
+	 */
+	private function review_headers( bool $frame, string $script = '' ): void {
 		nocache_headers();
 		header( 'Referrer-Policy: no-referrer' );
-		$frame = isset( $_GET['embedded'] ) && '1' === $_GET['embedded'];
 		$ancestors = $frame ? 'https://chatgpt.com https://*.web-sandbox.oaiusercontent.com' : "'none'";
-		header( "Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors " . $ancestors );
+		$css       = str_replace( "\r\n", "\n", (string) file_get_contents( __DIR__ . '/review.css' ) );
+		$policy    = "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors " . $ancestors;
+		$policy .= "; style-src 'sha256-" . base64_encode( hash( 'sha256', $css, true ) ) . "'";
+		if ( $script ) {
+			$policy .= "; script-src 'sha256-" . base64_encode( hash( 'sha256', $script, true ) ) . "'";
+		}
+		header( 'Content-Security-Policy: ' . $policy );
+		header( 'Content-Type: text/html; charset=UTF-8' );
+		echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
+		echo '<style>' . $css . '</style>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed local stylesheet, byte-matched by CSP.
+	}
+
+	/** Rebuild the public return path even when a proxy stripped the site prefix. */
+	public function login(): void {
+		nocache_headers();
+		header( 'Referrer-Policy: no-referrer' );
+		$ref = isset( $_GET['ref'] ) && is_string( $_GET['ref'] ) ? wp_unslash( $_GET['ref'] ) : '';
+		if ( 'GET' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! wp_is_uuid( $ref, 4 ) ) {
+			wp_die( esc_html__( 'Request unavailable.', 'wepuu-auto-connector' ), '', array( 'response' => 403 ) );
+		}
+		if ( isset( $_GET['embedded'] ) || 'iframe' === ( $_SERVER['HTTP_SEC_FETCH_DEST'] ?? '' ) ) {
+			$script = str_replace( "\r\n", "\n", (string) file_get_contents( __DIR__ . '/review-session.js' ) );
+			$this->review_headers( true, $script );
+			echo '<p id="message">' . esc_html__( '请在 WordPress 专页登录，再返回此卡片检查登录状态。也可以直接在专页确认。', 'wepuu-auto-connector' ) . '</p>';
+			echo '<button type="button" id="session">' . esc_html__( '检查登录状态', 'wepuu-auto-connector' ) . '</button>';
+			echo '<script>' . $script . '</script>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fixed local script, byte-matched by CSP.
+			exit;
+		}
+		$return = add_query_arg( array( 'action' => self::ROUTE, 'ref' => $ref ), admin_url( 'admin-post.php' ) );
+		wp_safe_redirect( wp_login_url( $return ), 302 );
+		exit;
+	}
+
+	/** Only an authenticated site form can take a pending request to execution. */
+	public function review(): void {
+		$frame = isset( $_GET['embedded'] ) && '1' === $_GET['embedded'];
 		$ref = sanitize_text_field( wp_unslash( $_GET['ref'] ?? '' ) );
 		try {
 			$r = $this->read( $ref );
@@ -251,6 +284,10 @@ final class Publishing {
 				|| ! current_user_can( 'edit_post', $r['before']['id'] )
 				|| ( 'scheduled' !== $r['state'] && ! $this->active( $r['b'] ) ) ) {
 				throw new \RuntimeException( 'identity' );
+			}
+			if ( 'pending' === $r['state'] && time() >= $r['expires'] ) {
+				$this->move( $r, 'expired' );
+				$r = $this->read( $ref );
 			}
 			if ( 'POST' === $_SERVER['REQUEST_METHOD'] ) {
 				check_admin_referer( self::ROUTE . $ref );
@@ -262,7 +299,8 @@ final class Publishing {
 				}
 				$r = $this->read( $ref );
 			}
-			echo '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><h1>' . esc_html( $r['state'] ) . '</h1>';
+			$this->review_headers( $frame );
+			echo '<h1>' . esc_html( $r['state'] ) . '</h1>';
 			if ( ! in_array( $r['state'], array( 'pending','scheduled' ), true ) ) {
 				exit;
 			}

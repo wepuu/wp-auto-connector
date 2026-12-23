@@ -1,12 +1,28 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{margin:0;padding:12px;font:15px system-ui;color:CanvasText;background:Canvas}iframe{width:100%;height:525px;border:0}p{margin:.4rem 0}</style>
-<p id="note">正在读取站点确认请求…</p>
-<a id="open" hidden target="_blank" rel="noopener noreferrer">在 WordPress 中查看并确认</a><iframe id="proof" title="WordPress 发布确认" hidden></iframe>
+<style>
+  body { margin:0; padding:12px; font:15px/1.5 system-ui; color:CanvasText; background:Canvas }
+  iframe { width:100%; height:525px; border:0; border-radius:12px }
+  p { margin:0 0 10px }
+  nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px }
+  a,button { font:inherit; font-size:14px; border:1px solid #8494a4; border-radius:8px; padding:8px 10px; color:inherit; background:transparent; cursor:pointer; text-decoration:none }
+  a:focus-visible,button:focus-visible { outline:3px solid #0284c7; outline-offset:2px }
+</style>
+<p id="note" role="status">正在读取站点确认请求…</p>
+<nav>
+  <a id="open" hidden target="_blank" rel="noopener noreferrer">打开 WordPress 专页</a>
+  <button type="button" id="reload" hidden>登录后刷新卡片</button>
+</nav>
+<iframe referrerpolicy="no-referrer" id="proof" title="WordPress 发布确认" hidden></iframe>
 <script>
 const note = document.querySelector('#note');
 const frame = document.querySelector('#proof');
 let parentOrigin;
+const reload = document.querySelector('#reload');
+reload.addEventListener('click', () => {
+  // Navigate to the original GET, never resubmit a confirmation POST.
+  frame.src = document.querySelector('#open').href + '&embedded=1';
+});
 function send(message) {
   parent.postMessage({jsonrpc:'2.0', ...message}, parentOrigin || '*');
 }
@@ -15,10 +31,11 @@ function show(meta) {
   const link = document.querySelector('#open');
   link.href = __BASE__ + meta.ref;
   link.hidden = false;
+  reload.hidden = false;
   frame.src = link.href + '&embedded=1';
   frame.hidden = false;
-  note.textContent = '请核对站点、文章和时间。若无法加载，请打开下方站点链接。';
-  send({method:'ui/notifications/size-changed',params:{height:575}});
+  note.textContent = '请核对站点、文章和时间。若未显示确认表单，请打开站点专页。';
+  send({method:'ui/notifications/size-changed',params:{height:Math.ceil(document.body.getBoundingClientRect().height)}});
 }
 addEventListener('message', e => {
   if (e.source !== parent || (parentOrigin && e.origin !== parentOrigin) || e.data?.jsonrpc !== '2.0') return;
