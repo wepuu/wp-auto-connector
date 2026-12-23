@@ -66,6 +66,27 @@ final class BearerChallenge {
 		} elseif ( 403 === $status ) {
 			return $response;
 		}
+		if ( 401 === $status && 'wp_auto_connector_invalid_token' === $code
+			&& \WPAuto\Connector\Publishing::enabled() && method_exists( $request, 'get_json_params' )
+			&& 'POST' === $request->get_method() && method_exists( $response, 'set_data' ) ) {
+			$challenge .= ', error_description="Reconnect WordPress to continue."';
+			$rpc = $request->get_json_params();
+			$id  = $rpc['id'] ?? null;
+			if ( '2.0' === ( $rpc['jsonrpc'] ?? null ) && 'tools/call' === ( $rpc['method'] ?? null )
+				&& ( is_int( $id ) || ( is_string( $id ) && strlen( $id ) <= 128 ) ) ) {
+				// Authentication already failed before dispatch. Never invoke or retry a tool.
+				$response->set_data( array(
+					'jsonrpc' => '2.0',
+					'id'      => $id,
+					'result'  => array(
+						'isError' => true,
+						'content' => array( array( 'type' => 'text', 'text' => 'Reconnect WordPress to continue.' ) ),
+						'_meta'   => array( 'mcp/www_authenticate' => array( $challenge ) ),
+					),
+				) );
+				$response->header( 'Cache-Control', 'private, no-store' );
+			}
+		}
 		$response->header( 'WWW-Authenticate', $challenge );
 		return $response;
 	}

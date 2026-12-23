@@ -1,51 +1,80 @@
-<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-  body { margin:0; padding:12px; font:15px/1.5 system-ui; color:CanvasText; background:Canvas }
-  iframe { width:100%; height:525px; border:0; border-radius:12px }
-  p { margin:0 0 10px }
-  nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px }
-  a,button { font:inherit; font-size:14px; border:1px solid #8494a4; border-radius:8px; padding:8px 10px; color:inherit; background:transparent; cursor:pointer; text-decoration:none }
-  a:focus-visible,button:focus-visible { outline:3px solid #0284c7; outline-offset:2px }
+*{box-sizing:border-box} :root{color-scheme:light dark;font:15px/1.55 system-ui,sans-serif}
+body{margin:0;padding:16px;overflow-wrap:anywhere} small{opacity:.75}
+h2{margin:4px 0;font-size:20px} p{margin:8px 0} section{max-height:310px;overflow:auto;padding:0 12px;border:1px solid #8886;border-radius:12px}
+pre{white-space:pre-wrap;font:inherit;margin:0 0 12px} nav{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0;align-items:center}
+button,a{font:inherit;color:inherit;border:1px solid #8888;border-radius:10px;padding:8px 14px;background:transparent;cursor:pointer;text-decoration:none}
+#confirm{background:#065f52;color:white}button:disabled{opacity:.55;cursor:default}
 </style>
-<p id="note" role="status">正在读取站点确认请求…</p>
-<nav>
-  <a id="open" hidden target="_blank" rel="noopener noreferrer">打开 WordPress 专页</a>
-  <button type="button" id="reload" hidden>登录后刷新卡片</button>
-</nav>
-<iframe referrerpolicy="no-referrer" id="proof" title="WordPress 发布确认" hidden></iframe>
+<small id="site">WPAuto · WordPress</small><h2 id="title">核对发布请求</h2>
+<p id="version"></p><section id="preview" hidden></section>
+<p id="note" role="status">正在读取站点预览…</p>
+<nav><button id="confirm" hidden>确认</button><button id="cancel" hidden>取消</button>
+<a id="open" hidden target="_blank" rel="noopener noreferrer">打开 WordPress 专页</a></nav>
 <script>
-const note = document.querySelector('#note');
-const frame = document.querySelector('#proof');
-let parentOrigin;
-const reload = document.querySelector('#reload');
-reload.addEventListener('click', () => {
-  // Navigate to the original GET, never resubmit a confirmation POST.
-  frame.src = document.querySelector('#open').href + '&embedded=1';
-});
-function send(message) {
-  parent.postMessage({jsonrpc:'2.0', ...message}, parentOrigin || '*');
+'use strict';
+const base=__BASE__, el=id=>document.getElementById(id);
+const note=el('note'), approve=el('confirm'), cancel=el('cancel'), link=el('open');
+let origin, ref, proof, deadline, action, timer;
+const send=m=>parent.postMessage({jsonrpc:'2.0',...m},origin||'*');
+function resize(){if(origin)send({method:'ui/notifications/size-changed',params:{height:Math.ceil(document.body.getBoundingClientRect().height)}})}
+function stop(text){
+  clearTimeout(timer);proof=null;approve.disabled=cancel.disabled=true;note.textContent=text;resize();
 }
-function show(meta) {
-  if (!frame.hidden || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(meta?.ref || '')) return;
-  const link = document.querySelector('#open');
-  link.href = __BASE__ + meta.ref;
-  link.hidden = false;
-  reload.hidden = false;
-  frame.src = link.href + '&embedded=1';
-  frame.hidden = false;
-  note.textContent = '请核对站点、文章和时间。若未显示确认表单，请打开站点专页。';
-  send({method:'ui/notifications/size-changed',params:{height:Math.ceil(document.body.getBoundingClientRect().height)}});
-}
-addEventListener('message', e => {
-  if (e.source !== parent || (parentOrigin && e.origin !== parentOrigin) || e.data?.jsonrpc !== '2.0') return;
-  if (e.data.id === 1 && e.data.result) {
-    if (e.origin !== 'null') parentOrigin = e.origin;
-    send({method:'ui/notifications/initialized',params:{}});
+function show(meta){
+  if(ref || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(meta?.ref||''))return;
+  ref=meta.ref;link.href=base+ref;link.hidden=false;
+  const b=meta.before, changes=meta.changes||{};
+  if(!b || !/^[A-Za-z0-9]{48}$/.test(meta.proof||'') || !Number.isSafeInteger(meta.expires) ||
+     !['publish','schedule','update'].includes(meta.operation) || !b.site || !b.id || !b.modified ||
+     (meta.operation==='schedule' && !meta.when))return stop('无法核实预览，请在 WordPress 专页检查。');
+  proof=meta.proof;deadline=meta.expires*1000;
+  el('site').textContent=b.site+' · #'+b.id;
+  el('title').textContent=changes.title??b.title;
+  el('version').textContent='原版修改时间 '+b.modified+' UTC';
+  const box=el('preview');box.hidden=false;
+  for(const [field,label] of Object.entries({title:'标题',content:'正文',excerpt:'摘要',terms:'分类及标签 ID',image:'特色图 ID',seo_title:'SEO 标题',seo_description:'SEO 描述'})){
+    for(const [key,val] of [[label,b[field]],['更新后的'+label,changes[field]]]){
+      if(val===undefined)continue;
+      const heading=document.createElement('strong'),value=document.createElement('pre');
+      heading.textContent=key;value.textContent=String(val)||'—';box.append(heading,value);
+    }
   }
-  if (e.data.method === 'ui/notifications/tool-result') show(e.data.params?._meta);
+  approve.textContent={publish:'确认立即发布',schedule:'确认排期',update:'确认更新线上文章'}[meta.operation];
+  note.textContent=meta.operation==='schedule'?'排期时间 '+meta.when+' · '+b.timezone:'确认后将立即更改公开内容。';
+  approve.hidden=cancel.hidden=false;
+  timer=setTimeout(()=>stop('预览已过期，请重新生成。'),Math.max(0,deadline-Date.now()));resize();
+}
+function submit(event){
+  if(!event.isTrusted||!proof||action)return;
+  if(Date.now()>=deadline)return stop('预览已过期，请重新生成。');
+  if(!origin)return stop('卡片连接不可用，请打开 WordPress 专页。');
+  action=event.currentTarget===approve?'confirm':'cancel';
+  const args=action==='confirm'?{ref,proof}:{ref};
+  stop('正在等待 WordPress 核验…');
+  timer=setTimeout(()=>stop('结果待核对，请回读状态，勿重复提交。'),15000);
+  send({id:2,method:'tools/call',params:{name:action==='confirm'?'wp-auto-publish-confirm':'wp-auto-publish-cancel',arguments:args}});
+}
+approve.addEventListener('click',submit);cancel.addEventListener('click',submit);
+addEventListener('message',e=>{
+  if(e.source!==parent||parent===window||e.origin==='null'||(origin&&e.origin!==origin)||e.data?.jsonrpc!=='2.0')return;
+  const m=e.data;
+  if(!origin&&m.id===1&&m.result){
+    origin=e.origin;send({method:'ui/notifications/initialized',params:{}});resize();
+  }
+  if(!origin)return;
+  if(m.method==='ui/notifications/tool-result')show(m.params?._meta);
+  if(action&&m.id===2){
+    action=null;
+    let result=m.result?.structuredContent;
+    if(!result){try{result=JSON.parse(m.result?.content?.[0]?.text)}catch{}}
+    const labels={published:'已发布',scheduled:'已排期',cancelled:'已取消',paused:'已暂停，请重新核对',expired:'请求已过期',blocked:'核验未通过'};
+    if(m.error||m.result?.isError||result?.ref!==ref||!Object.hasOwn(labels,result.status))return stop('结果待核对，请回读状态，勿重复提交。');
+    stop(labels[result.status]);
+  }
 });
 addEventListener('openai:set_globals',()=>show(window.openai?.toolResponseMetadata));
-send({id:1,method:'ui/initialize',params:{appInfo:{name:'WPAuto M3',version:'1.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}});
+send({id:1,method:'ui/initialize',params:{appInfo:{name:'WPAuto M3',version:'2.0.0'},appCapabilities:{},protocolVersion:'2026-01-26'}});
 show(window.openai?.toolResponseMetadata);
 </script></html>

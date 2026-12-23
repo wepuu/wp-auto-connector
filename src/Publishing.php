@@ -9,11 +9,12 @@ use WPAuto\Connector\Grants\LocalGrantRepository;
 defined( 'ABSPATH' ) || exit;
 
 final class Publishing {
-	public const TOOLS = array( 'wp-auto/publish-prepare', 'wp-auto/publish-status', 'wp-auto/publish-cancel' );
+	public const TOOLS = array( 'wp-auto/publish-prepare', 'wp-auto/publish-status', 'wp-auto/publish-cancel', 'wp-auto/publish-confirm' );
 	public const SCOPES = array( 'mcp:read', 'mcp:publish' );
 	private const HOOK = 'wp_auto_connector_publish_due';
 	private const ROUTE = 'wp_auto_connector_review';
 	private string $table;
+	private array $card = array();
 
 	public function __construct( private BearerRequestContext $context ) {
 		global $wpdb;
@@ -53,7 +54,11 @@ final class Publishing {
 
 	public function register(): void {
 		add_action( 'wp_abilities_api_init', array( $this, 'abilities' ) );
-		add_filter( 'rest_post_dispatch', array( ReviewCard::class, 'decorate' ), 50, 3 );
+		add_filter( 'rest_post_dispatch', function ( $response, $server, $request ) {
+			$card = $this->card;
+			$this->card = array();
+			return $this->binding() ? ReviewCard::decorate( $response, $server, $request, $card ) : $response;
+		}, 50, 3 );
 		add_filter( 'rest_pre_dispatch', function ( $result, $server, $request ) {
 			return $this->binding() ? ReviewCard::template( $result, $server, $request ) : $result;
 		}, 20, 3 );
@@ -97,14 +102,15 @@ final class Publishing {
 			__( 'Prepare a publication preview for owner review', 'wepuu-auto-connector' ),
 			__( 'Read publication request status', 'wepuu-auto-connector' ),
 			__( 'Cancel an unconfirmed request', 'wepuu-auto-connector' ),
+			__( 'Confirm the exact publication shown in the review card', 'wepuu-auto-connector' ),
 		);
 		foreach ( self::TOOLS as $i => $name ) {
 			wp_register_ability( $name, array(
 				'label' => $labels[ $i ], 'description' => $labels[ $i ], 'category' => 'wp-auto-content',
 				'input_schema' => array(
 					'type' => 'object', 'additionalProperties' => false,
-					'properties' => $i ? array( 'ref' => $ref ) : $schema,
-					'required' => $i ? array( 'ref' ) : array( 'id', 'operation' ),
+					'properties' => 3 === $i ? array( 'ref'=>$ref, 'proof'=>array( 'type'=>'string', 'pattern'=>'^[A-Za-z0-9]{48}$' ) ) : ( $i ? array( 'ref' => $ref ) : $schema ),
+					'required' => 3 === $i ? array( 'ref', 'proof' ) : ( $i ? array( 'ref' ) : array( 'id', 'operation' ) ),
 				),
 				'permission_callback' => fn() => null !== $this->binding(),
 				'execute_callback' => function ( $input ) use ( $i ) {
@@ -114,7 +120,7 @@ final class Publishing {
 						return new \WP_Error( 'wp_auto_connector_review_denied', __( 'Publication request unavailable.', 'wepuu-auto-connector' ) );
 					}
 				},
-				'meta' => array( 'annotations' => array( 'readonly' => 1 === $i, 'destructive' => 2 === $i, 'idempotent' => 0 !== $i ) ),
+				'meta' => array( 'annotations' => array( 'readonly' => 1 === $i, 'destructive' => $i >= 2, 'idempotent' => 0 !== $i ) ),
 			) );
 		}
 	}
@@ -182,6 +188,11 @@ final class Publishing {
 		return 1 === $wpdb->update( $this->table, array( 'state' => $state ), array( 'ref' => $r['ref'], 'state' => $r['state'] ) );
 	}
 
+	private function card_digest( string $ref, array $intent, string $proof ): string {
+		unset( $intent['ref'], $intent['state'], $intent['card_digest'] );
+		return wp_hash( $ref . '|' . json_encode( $intent, JSON_THROW_ON_ERROR ) . '|' . $proof, 'nonce' );
+	}
+
 	private function tool( int $i, array $args ): array {
 		global $wpdb;
 		$b = $this->binding();
@@ -208,9 +219,16 @@ final class Publishing {
 			}
 			$ref = wp_generate_uuid4();
 			$payload = compact( 'before','op','at','changes','b' ) + array( 'expires' => time() + 300 );
+			$proof = wp_generate_password( 48, false );
+			$payload['card_digest'] = $this->card_digest( $ref, $payload, $proof );
 			if ( 1 !== $wpdb->insert( $this->table, array( 'ref'=>$ref, 'article'=>$id, 'state'=>'pending', 'payload'=>wp_json_encode( $payload ) ) ) ) {
 				throw new \RuntimeException( 'storage' );
 			}
+			$this->card = array(
+				'ref'=>$ref, 'proof'=>$proof, 'before'=>$before, 'changes'=>$changes, 'operation'=>$op,
+				'when'=>$at ? wp_date( DATE_ATOM, $at, new \DateTimeZone( $before['timezone'] ) ) : '',
+				'expires'=>$payload['expires'],
+			);
 		} else {
 			$ref = $args['ref'];
 		}
@@ -220,6 +238,15 @@ final class Publishing {
 		}
 		if ( 'pending' === $r['state'] && ( 2 === $i || $r['expires'] <= time() ) ) {
 			$this->move( $r, 2 === $i ? 'cancelled' : 'expired' );
+			$r = $this->read( $ref );
+		}
+		if ( 3 === $i ) {
+			if ( 'pending' !== $r['state'] || ! isset( $r['card_digest'] )
+				|| ! is_string( $args['proof'] ?? null ) || ! preg_match( '/^[A-Za-z0-9]{48}$/D', $args['proof'] )
+				|| ! hash_equals( $r['card_digest'], $this->card_digest( $ref, $r, $args['proof'] ) ) ) {
+				throw new \RuntimeException( 'invalid_review' );
+			}
+			$this->execute( $ref, false );
 			$r = $this->read( $ref );
 		}
 		$result = array( 'ref'=>$ref, 'status'=>$r['state'], 'utc'=>$r['at'] );
