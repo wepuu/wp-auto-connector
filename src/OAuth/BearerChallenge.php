@@ -66,29 +66,64 @@ final class BearerChallenge {
 		} elseif ( 403 === $status ) {
 			return $response;
 		}
-		if ( 401 === $status && 'wp_auto_connector_invalid_token' === $code
-			&& \WPAuto\Connector\Publishing::enabled() && method_exists( $request, 'get_json_params' )
-			&& 'POST' === $request->get_method() && method_exists( $response, 'set_data' ) ) {
-			$challenge .= ', error_description="Reconnect WordPress to continue."';
-			$rpc = $request->get_json_params();
-			$id  = $rpc['id'] ?? null;
-			if ( '2.0' === ( $rpc['jsonrpc'] ?? null ) && 'tools/call' === ( $rpc['method'] ?? null )
-				&& ( is_int( $id ) || ( is_string( $id ) && strlen( $id ) <= 128 ) ) ) {
-				// Authentication already failed before dispatch. Never invoke or retry a tool.
-				$response->set_data( array(
-					'jsonrpc' => '2.0',
-					'id'      => $id,
-					'result'  => array(
-						'isError' => true,
-						'content' => array( array( 'type' => 'text', 'text' => 'Reconnect WordPress to continue.' ) ),
-						'_meta'   => array( 'mcp/www_authenticate' => array( $challenge ) ),
-					),
-				) );
+		if ( 401 === $status && \WPAuto\Connector\Publishing::enabled() ) {
+			// MCP Adapter 0.6.1 converts a permission WP_Error to false; core then emits rest_forbidden.
+			$missing = in_array( $code, array( 'rest_forbidden', 'wp_auto_connector_authentication_required' ), true )
+				&& ! is_user_logged_in()
+				&& method_exists( $request, 'get_header' ) && '' === (string) $request->get_header( 'authorization' );
+			if ( $missing || 'wp_auto_connector_invalid_token' === $code ) {
+				$challenge .= ', scope="' . implode( ' ', \WPAuto\Connector\Publishing::SCOPES ) . '"';
+				// RFC 6750: no error on an anonymous HTTP discovery challenge.
+				$detail = ', error_description="Reconnect WordPress to continue."';
+				if ( ! $missing ) {
+					$challenge .= $detail;
+				}
 				$response->header( 'Cache-Control', 'private, no-store' );
+				$tool_challenge = $missing ? $challenge . ', error="invalid_token"' . $detail : $challenge;
+				$tool_call      = $this->reconnect_result( $response, $request, $tool_challenge );
+				do_action( 'wp_auto_connector_m3_auth_denied', $missing ? 'missing' : 'invalid_token', $tool_call ? 'call' : 'transport' );
 			}
 		}
 		$response->header( 'WWW-Authenticate', $challenge );
 		return $response;
+	}
+
+	/**
+	 * Only a denied, single JSON-RPC call can carry a tool result. Never dispatch or retry it.
+	 *
+	 * @param object $response  REST response.
+	 * @param object $request   MCP request.
+	 * @param string $challenge OAuth challenge for the app host.
+	 */
+	private function reconnect_result( object $response, object $request, string $challenge ): bool {
+		if ( ! method_exists( $request, 'get_json_params' ) || ! method_exists( $response, 'set_data' )
+			|| 'POST' !== $request->get_method() ) {
+			return false;
+		}
+		$rpc = $request->get_json_params();
+		$id  = $rpc['id'] ?? null;
+		if ( '2.0' !== ( $rpc['jsonrpc'] ?? null ) || 'tools/call' !== ( $rpc['method'] ?? null )
+			|| ! is_string( $rpc['params']['name'] ?? null )
+			|| ! ( is_int( $id ) || ( is_string( $id ) && '' !== $id && strlen( $id ) <= 128 ) ) ) {
+			return false;
+		}
+		$response->set_data(
+			array(
+				'jsonrpc' => '2.0',
+				'id'      => $id,
+				'result'  => array(
+					'isError' => true,
+					'content' => array(
+						array(
+							'type' => 'text',
+							'text' => 'Reconnect WordPress to continue.',
+						),
+					),
+					'_meta'   => array( 'mcp/www_authenticate' => array( $challenge ) ),
+				),
+			)
+		);
+		return true;
 	}
 
 	/**
