@@ -4,7 +4,7 @@ Tags: mcp, ai, automation, remote management, developer tools
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -59,6 +59,10 @@ Only when you initiate a supported action. See Privacy and external services for
 The WordPress connector is distributed under GPLv2 or later. Optional hosted WP-Auto services may be offered separately when they provide substantive cloud functionality.
 
 == Changelog ==
+
+= 0.1.1 =
+* Added bilingual administration and consent screens, resource-bound authorization checks and signed revocation support.
+* Preserved direct access with WordPress Application Passwords and local capability checks.
 
 = 0.1.0 =
 * Documented optional OAuth pairing, signed authorization and revocation, and independent Application Password access.

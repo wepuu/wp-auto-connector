@@ -73,6 +73,12 @@ function ui_denied( callable $callback ): void {
 
 $GLOBALS['ui_caps']   = array();
 $GLOBALS['ui_locale'] = 'en_US';
+$header = file_get_contents( dirname( __DIR__ ) . '/wepuu-auto-connector.php' );
+$readme = file_get_contents( dirname( __DIR__ ) . '/readme.txt' );
+$api    = json_decode( file_get_contents( __DIR__ . '/wp-auto-shared/api.json' ), true );
+ui_check( 1 === preg_match( '/^ \* Version:\s+(\d+\.\d+\.\d+)\r?$/m', $header, $matches ), 'plugin release header' );
+ui_check( $api['connector'] === $matches[1] && str_contains( $header, "define( 'WP_AUTO_CONNECTOR_VERSION', '" . $matches[1] . "' );" ), 'contract and runtime release' );
+ui_check( in_array( 'Stable tag: ' . $matches[1], file( dirname( __DIR__ ) . '/readme.txt', FILE_IGNORE_NEW_LINES ), true ) && str_contains( $readme, '= ' . $matches[1] . ' =' ), 'stable tag and changelog' );
 $admin                = new AdminPage();
 $consent              = new ConsentController();
 $settings             = new ConnectionSettings();

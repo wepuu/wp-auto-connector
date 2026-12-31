@@ -9,7 +9,7 @@
 
 namespace {
 	define( 'ABSPATH', __DIR__ . '/' );
-	define( 'WP_AUTO_CONNECTOR_VERSION', '0.1.0-test' );
+	define( 'WP_AUTO_CONNECTOR_VERSION', '0.1.1-test' );
 	define( 'WP_AUTO_CONNECTOR_DIR', dirname( __DIR__ ) . '/' );
 	define( 'ARRAY_A', 'ARRAY_A' );
 
