@@ -7,9 +7,6 @@
 
 namespace WPAuto\Connector\Tests;
 
-use Lcobucci\JWT\Configuration;
-use Lcobucci\JWT\Signer\Eddsa;
-use Lcobucci\JWT\Signer\Key\InMemory;
 use PHPUnit\Framework\TestCase;
 use WPAuto\Connector\Pairing\CanonicalResource;
 use WPAuto\Connector\Pairing\ConnectionSettings;
@@ -127,32 +124,27 @@ final class PairingFoundationTest extends TestCase {
 			),
 			new \DateTimeImmutable( '@1000' )
 		);
-		$config   = Configuration::forAsymmetricSigner(
-			new Eddsa(),
-			InMemory::plainText( $identity->secret_key() ),
-			InMemory::plainText( $identity->public_key() )
-		);
-		$token    = $config->parser()->parse( $proof );
+		$segments = explode( '.', $proof );
+		$header   = json_decode( SiteIdentity::base64url_decode( $segments[0] ), true, 8, JSON_THROW_ON_ERROR );
+		$payload  = json_decode( SiteIdentity::base64url_decode( $segments[1] ), true, 8, JSON_THROW_ON_ERROR );
 
-		self::assertSame( 'EdDSA', $token->headers()->get( 'alg' ) );
-		self::assertSame( 'wepuu-site-proof+jwt', $token->headers()->get( 'typ' ) );
-		self::assertSame( $identity->kid(), $token->headers()->get( 'kid' ) );
-		self::assertSame( 'pairing', $token->claims()->get( 'kind' ) );
-		self::assertSame( self::TENANT, $token->claims()->get( 'tenant_id' ) );
-		self::assertSame( self::SITE_ID, $token->claims()->get( 'site_id' ) );
-		self::assertSame( self::RESOURCE, $token->claims()->get( 'resource' ) );
-		self::assertSame( 'kms-key-0001', $token->claims()->get( 'platform_signing_kid' ) );
+		self::assertSame( 'EdDSA', $header['alg'] );
+		self::assertSame( 'wepuu-site-proof+jwt', $header['typ'] );
+		self::assertSame( $identity->kid(), $header['kid'] );
+		self::assertSame( 'pairing', $payload['kind'] );
+		self::assertSame( self::TENANT, $payload['tenant_id'] );
+		self::assertSame( self::SITE_ID, $payload['site_id'] );
+		self::assertSame( self::RESOURCE, $payload['resource'] );
+		self::assertSame( 'kms-key-0001', $payload['platform_signing_kid'] );
 		self::assertSame(
 			SiteIdentity::base64url_encode( hash( 'sha256', $this->platform_key_pem(), true ) ),
-			$token->claims()->get( 'platform_signing_key_sha256' )
+			$payload['platform_signing_key_sha256']
 		);
-		$segments = explode( '.', $proof );
-		$payload  = json_decode( SiteIdentity::base64url_decode( $segments[1] ), true );
 		self::assertIsInt( $payload['iat'] );
 		self::assertIsInt( $payload['exp'] );
-		self::assertSame( 60, $token->claims()->get( 'exp' )->getTimestamp() - $token->claims()->get( 'iat' )->getTimestamp() );
+		self::assertSame( 60, $payload['exp'] - $payload['iat'] );
 		self::assertTrue(
-			$config->signer()->verify( $token->signature()->hash(), $token->payload(), $config->verificationKey() )
+			sodium_crypto_sign_verify_detached( SiteIdentity::base64url_decode( $segments[2] ), $segments[0] . '.' . $segments[1], $identity->public_key() )
 		);
 	}
 

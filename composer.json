@@ -6,8 +6,7 @@
   "require": {
     "php": ">=8.1",
     "automattic/jetpack-autoloader": "^5.0",
-    "firebase/php-jwt": "7.2.0",
-    "lcobucci/jwt": "4.3.0",
+    "firebase/php-jwt": "~7.2.0",
     "wordpress/mcp-adapter": "0.6.1"
   },
   "require-dev": {
@@ -20,9 +19,12 @@
   "scripts": {
     "build:mcp-runtime": "@php tools/build-mcp-runtime.php",
     "build:release": "@php tools/build-release-package.php",
-    "lint": "phpcs -p .",
+    "shared:sync": "node tools/wp-auto-shared/sync.mjs sync",
+    "shared:check": "node tools/wp-auto-shared/sync.mjs check",
+    "shared:watch": "node tools/wp-auto-shared/sync.mjs watch",
+    "lint": ["@php tools/coordinate.php", "phpcs -p ."],
     "lint:fix": "phpcbf -p .",
-    "test": "phpunit",
+    "test": ["@php tools/coordinate.php", "phpunit"],
     "post-install-cmd": [
       "@build:mcp-runtime"
     ],

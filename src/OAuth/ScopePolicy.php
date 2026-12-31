@@ -50,6 +50,9 @@ final class ScopePolicy {
 	 * @param string $ability_name Exact registered ability name.
 	 */
 	public function required_scope( string $ability_name ): ?string {
+		if ( \WPAuto\Connector\Publishing::enabled() && in_array( $ability_name, \WPAuto\Connector\Publishing::TOOLS, true ) ) {
+			return 'mcp:publish';
+		}
 		return self::ABILITY_SCOPES[ $ability_name ] ?? null;
 	}
 

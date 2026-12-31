@@ -7,14 +7,23 @@ The connector uses four Composer runtime packages. Versions below are fixed by `
 | `wordpress/mcp-adapter` | `0.6.1` | GPL-2.0-or-later | Official WordPress Abilities API to MCP protocol adapter and HTTP transport. |
 | `wordpress/php-mcp-schema` | `0.1.3` | GPL-2.0-or-later | Typed MCP protocol data-transfer objects used by MCP Adapter. |
 | `automattic/jetpack-autoloader` | `5.0.23` | GPL-2.0-or-later | Required by the locked upstream MCP Adapter package and retained with its reviewed source/license metadata. |
-| `firebase/php-jwt` | `7.2.0` | BSD-3-Clause | Strict RS256 verification of compact, content-free platform revocation events and public JWKS parsing. |
+| `firebase/php-jwt` | `7.2.0` | BSD-3-Clause | RS256 verification for access tokens, revocations and consent, JWKS parsing and EdDSA signing for pairing, consent and local publication checks. |
 
 Upstream source and license metadata remain present in each installed Composer package. No remote executable code is downloaded at WordPress runtime.
+
+The PHP 8.1 baseline is unchanged. The runtime build verifies the reviewed
+JWT lock version before copying the private WordPress packages. Any JWT
+upgrade requires an explicit update of that check and interoperability tests.
+The [upstream advisory](https://github.com/lcobucci/jwt/security/advisories/GHSA-g3gx-p6xp-9gxq)
+concerns ECDSA verification. The connector used EdDSA and RS256. Removing
+lcobucci/jwt and its clock dependencies keeps the package audit active.
 
 ## Development install
 
 ```bash
+composer validate --strict
 composer install
+composer audit --locked
 composer test
 composer lint
 ```

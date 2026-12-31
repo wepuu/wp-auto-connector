@@ -830,8 +830,8 @@ namespace {
 		return json_encode( $value, $flags );
 	}
 
-	function wp_parse_url( string $url ) {
-		return parse_url( $url );
+	function wp_parse_url( string $url, int $component = -1 ) {
+		return parse_url( $url, $component );
 	}
 
 	function wp_rand(): int {
@@ -1836,7 +1836,8 @@ namespace WPAuto\Connector\Abilities\Site {
 }
 
 namespace WPAuto\Connector\OAuth {
-	function add_action( string $hook, callable $callback ): void {
+	function add_action( string $hook, callable $callback, int $priority = 10 ): void {
+		$GLOBALS['wp_auto_test_action_priorities'][ $hook ] = $priority;
 		$GLOBALS['wp_auto_test_hooks'][ $hook ] = $callback;
 		$GLOBALS['wp_auto_test_hook_history'][ $hook ][] = $callback;
 	}
@@ -2200,6 +2201,22 @@ namespace WPAuto\Connector\Mcp {
 }
 
 namespace WPAuto\Connector {
+	function wp_safe_remote_post( string $url, array $args ): array {
+		return ( $GLOBALS['wp_auto_test_publish_post'] )( $url, $args );
+	}
+
+	function wp_remote_retrieve_response_code( array $response ): int {
+		return $response['status'];
+	}
+
+	function wp_remote_retrieve_body( array $response ): string {
+		return $response['body'];
+	}
+
+	function get_post_type( int $id ) {
+		return \get_post( $id )->post_type ?? false;
+	}
+
 	function is_admin(): bool {
 		return false;
 	}
@@ -2278,6 +2295,9 @@ namespace {
 	require_once dirname( __DIR__ ) . '/src/Seo/SeoProviderInterface.php';
 	require_once dirname( __DIR__ ) . '/src/Seo/SeoContract.php';
 	require_once dirname( __DIR__ ) . '/src/Seo/RankMathSeoProvider.php';
+	require_once dirname( __DIR__ ) . '/src/Seo/M4SeoProvider.php';
+	require_once dirname( __DIR__ ) . '/src/Seo/YoastSeoProvider.php';
+	require_once dirname( __DIR__ ) . '/src/Seo/AioseoProvider.php';
 	require_once dirname( __DIR__ ) . '/src/Seo/SeoProviderRegistry.php';
 	require_once dirname( __DIR__ ) . '/src/Seo/SeoReadService.php';
 	require_once dirname( __DIR__ ) . '/src/Seo/SeoMutationAuditStore.php';
@@ -2313,5 +2333,8 @@ namespace {
 	require_once dirname( __DIR__ ) . '/vendor/wp-auto-mcp-runtime/autoload.php';
 	require_once dirname( __DIR__ ) . '/src/Mcp/McpErrorHandler.php';
 	require_once dirname( __DIR__ ) . '/src/Mcp/McpServerRegistrar.php';
+	require_once dirname( __DIR__ ) . '/src/PublishingCheck.php';
+	require_once dirname( __DIR__ ) . '/src/ReviewCard.php';
+	require_once dirname( __DIR__ ) . '/src/Publishing.php';
 	require_once dirname( __DIR__ ) . '/src/Plugin.php';
 }

@@ -94,6 +94,10 @@ require_once WP_AUTO_CONNECTOR_DIR . 'src/Taxonomy/TaxonomyAssignmentService.php
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoProviderInterface.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoContract.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/RankMathSeoProvider.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/M4Trial.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/M4SeoProvider.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/YoastSeoProvider.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/AioseoProvider.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoProviderRegistry.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoReadService.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoMutationAuditStore.php';
@@ -131,6 +135,9 @@ if ( WPAuto\Connector\Mcp\McpAdapterLoader::load() ) {
 }
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Mcp/McpServerRegistrar.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Admin/AdminPage.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/PublishingCheck.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/ReviewCard.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Publishing.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Plugin.php';
 
 register_activation_hook( __FILE__, array( 'WPAuto\\Connector\\Plugin', 'activate' ) );

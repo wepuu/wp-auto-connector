@@ -145,6 +145,14 @@ final class BearerAuthenticationTest extends TestCase {
 		self::assertStringNotContainsString( $this->token(), wp_json_encode( $GLOBALS['wp_auto_test_options'] ) );
 	}
 
+	/** WordPress redirects slashless permalinks at priority ten. */
+	public function test_metadata_runs_before_canonical_redirect(): void {
+		$metadata = new ProtectedResourceMetadata( $this->settings );
+		$metadata->register();
+		self::assertSame( array( $metadata, 'serve' ), $GLOBALS['wp_auto_test_hooks']['template_redirect'] );
+		self::assertLessThan( 10, $GLOBALS['wp_auto_test_action_priorities']['template_redirect'] );
+	}
+
 	/** An in-place upgrade persists the PRM rewrite once, then remains stable. */
 	public function test_prm_rewrite_version_flushes_once(): void {
 		$GLOBALS['wp_auto_test_flush_rewrite_calls'] = 0;

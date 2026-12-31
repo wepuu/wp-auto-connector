@@ -7,6 +7,7 @@
 
 namespace WPAuto\Connector\Tests;
 
+use Firebase\JWT\JWT;
 use PHPUnit\Framework\TestCase;
 use WPAuto\Connector\Grants\ConsentController;
 use WPAuto\Connector\Grants\ConsentRequestVerifier;
@@ -73,6 +74,48 @@ final class ConsentFoundationTest extends TestCase {
 
 		$this->expectException( \RuntimeException::class );
 		$verifier->verify( $this->signed_request( array( 'aud' => array( self::RESOURCE ) ) ), 1000 );
+	}
+
+	/** Reject mismatched bindings, time limits and signatures without leaking clock state. */
+	public function test_consent_library_preserves_binding_and_clock_boundaries(): void {
+		$verifier = new ConsentRequestVerifier();
+		$clock    = JWT::$timestamp;
+		$leeway   = JWT::$leeway;
+		try {
+			JWT::$timestamp = 2000;
+			JWT::$leeway    = 60;
+			$valid          = $this->signed_request();
+			$accepted       = $verifier->verify( $valid, 995 );
+			self::assertSame( self::TENANT, $accepted['tenant_id'] );
+			self::assertSame( 2000, JWT::$timestamp );
+			self::assertSame( 60, JWT::$leeway );
+
+			$segments    = explode( '.', $valid );
+			$segments[2] = ( 'A' === $segments[2][0] ? 'B' : 'A' ) . substr( $segments[2], 1 );
+			$invalid     = array(
+				'tampered signature' => array( implode( '.', $segments ), 1000 ),
+				'wrong tenant'       => array( $this->signed_request( array( 'tenant_id' => '22222222-2222-4222-8222-222222222222' ) ), 1000 ),
+				'wrong site'         => array( $this->signed_request( array( 'site_id' => 'site_00000002' ) ), 1000 ),
+				'wrong audience'     => array( $this->signed_request( array( 'aud' => self::RESOURCE . '/' ) ), 1000 ),
+				'wrong resource'     => array( $this->signed_request( array( 'resource' => 'https://other.example.test/wp-json/wp-auto/mcp' ) ), 1000 ),
+				'wrong issuer'       => array( $this->signed_request( array( 'iss' => 'https://other.example.test' ) ), 1000 ),
+				'future issue'       => array( $valid, 994 ),
+				'expired'            => array( $valid, 1060 ),
+				'excess lifetime'    => array( $this->signed_request( array( 'exp' => 1121 ) ), 1000 ),
+			);
+			foreach ( $invalid as $reason => $case ) {
+				try {
+					$verifier->verify( $case[0], $case[1] );
+					self::fail( $reason );
+				} catch ( \RuntimeException ) {
+					self::assertSame( 2000, JWT::$timestamp );
+					self::assertSame( 60, JWT::$leeway );
+				}
+			}
+		} finally {
+			JWT::$timestamp = $clock;
+			JWT::$leeway    = $leeway;
+		}
 	}
 
 	/** Header key rotation is pinned and unexpected claims are rejected. */
@@ -192,6 +235,10 @@ final class ConsentFoundationTest extends TestCase {
 		self::assertSame( 'client.example~01', $payload['client_id'] );
 		self::assertIsInt( $payload['iat'] );
 		self::assertIsInt( $payload['exp'] );
+		self::assertSame( 60, $payload['exp'] - $payload['iat'] );
+		self::assertTrue(
+			sodium_crypto_sign_verify_detached( self::base64url_decode( $segments[2] ), $segments[0] . '.' . $segments[1], $identity->public_key() )
+		);
 	}
 
 	/**
