@@ -1,6 +1,6 @@
 {
   "project": "connector",
   "stage": "local",
-  "summary": "正式插件在隔离站点通过真实 Codex Desktop 本地任务的健康检查、刷新后访问和撤销拒绝。544 项单测及全量 lint 通过。",
-  "next": "另行验证第三方主题兼容性。"
+  "summary": "0.1.1 候选已通过安装、升级、回退及中英文界面检查。MCP 保持直连 WordPress。",
+  "next": "随平台复核共享词库和最终制品。尚未发布。"
 }
