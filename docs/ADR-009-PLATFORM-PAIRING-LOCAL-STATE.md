@@ -22,8 +22,16 @@ content to the platform.
   browser history, and posted same-origin; it is never placed in an HTTP URL,
   Referer header, platform log, or database row.
 - The site creates an Ed25519 identity with PHP libsodium. The private key stays
-  in one non-autoloaded local option. Proof construction uses `lcobucci/jwt`
-  4.3.0; no JOSE or signature primitive is implemented locally.
+  in one non-autoloaded local option. The local quality revision replaces
+  lcobucci/jwt 4.3.0 with the existing firebase/php-jwt 7.2.0 for EdDSA site
+  proofs and RS256 consent verification. See [runtime dependencies](DEPENDENCIES.md).
+  The key bytes, algorithm allowlists, exact claims, issuer, audience and
+  time bounds are unchanged. Restore the library clock and leeway on every
+  verification exit. Reject invalid proofs and unavailable signing operations.
+  This library change requires no key, database or wire migration. Revert the
+  code and lock together in an isolated checkout if compatibility fails.
+  Keep affected integrations disabled until the dependency audit passes.
+  No JOSE or signature primitive is implemented locally.
 - Each active grant uses the fixed option family
   `wp_auto_connector_grant_{sha256(grant_id)}` with autoload disabled. Its value
   contains only the opaque grant, local numeric user ID, exact site/client/

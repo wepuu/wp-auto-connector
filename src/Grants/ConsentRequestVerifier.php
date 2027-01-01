@@ -7,10 +7,8 @@
 
 namespace WPAuto\Connector\Grants;
 
-use Lcobucci\JWT\Configuration;
-use Lcobucci\JWT\Signer\Key\InMemory;
-use Lcobucci\JWT\Signer\Rsa\Sha256;
-use Lcobucci\JWT\Validation\Constraint\SignedWith;
+use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
 use WPAuto\Connector\Pairing\CanonicalResource;
 use WPAuto\Connector\Pairing\ConnectionSettings;
 use WPAuto\Connector\Pairing\SiteIdentity;
@@ -82,21 +80,23 @@ final class ConsentRequestVerifier {
 			throw new \RuntimeException( 'invalid_consent_header' );
 		}
 
-		$config = Configuration::forAsymmetricSigner(
-			new Sha256(),
-			InMemory::empty(),
-			InMemory::plainText( $connection['platform_signing_key_pem'] )
-		);
+		$now           = $now ?? time();
+		$old_timestamp = JWT::$timestamp;
+		$old_leeway    = JWT::$leeway;
 		try {
-			$token = $config->parser()->parse( $compact );
+			if ( SiteIdentity::base64url_encode( SiteIdentity::base64url_decode( $segments[2] ) ) !== $segments[2] ) {
+				throw new \RuntimeException( 'invalid_consent_signature' );
+			}
+			JWT::$timestamp = $now;
+			JWT::$leeway    = self::CLOCK_SKEW_SECONDS;
+			JWT::decode( $compact, new Key( $connection['platform_signing_key_pem'], 'RS256' ) );
 		} catch ( \Throwable ) {
-			throw new \RuntimeException( 'invalid_consent_request' );
-		}
-		if ( ! $config->validator()->validate( $token, new SignedWith( $config->signer(), $config->verificationKey() ) ) ) {
 			throw new \RuntimeException( 'invalid_consent_signature' );
+		} finally {
+			JWT::$timestamp = $old_timestamp;
+			JWT::$leeway    = $old_leeway;
 		}
 
-		$now = $now ?? time();
 		if (
 			'consent_request' !== $claims['kind']
 			|| '1' !== $claims['protocol_version']
@@ -119,6 +119,7 @@ final class ConsentRequestVerifier {
 		) {
 			throw new \RuntimeException( 'invalid_consent_claims' );
 		}
+		\WPAuto\Connector\Publishing::check_client( self::client_id( $claims['client_id'] ), self::scopes( $claims['scope'] ) );
 
 		return array(
 			'tenant_id'       => self::tenant_id( $claims['tenant_id'] ),
@@ -243,6 +244,9 @@ final class ConsentRequestVerifier {
 	 * @throws \RuntimeException When a scope is unknown, duplicated, or out of order.
 	 */
 	private static function scopes( mixed $value ): array {
+		if ( \WPAuto\Connector\Publishing::enabled() && \WPAuto\Connector\Publishing::SCOPES === $value ) {
+			return $value;
+		}
 		if ( ! is_array( $value ) || array_values( array_intersect( self::SCOPES, $value ) ) !== $value || count( array_unique( $value ) ) !== count( $value ) || array() === $value ) {
 			throw new \RuntimeException( 'invalid_scope' );
 		}

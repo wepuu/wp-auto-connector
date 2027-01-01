@@ -42,7 +42,8 @@ final class ProtectedResourceMetadata {
 		add_action( 'init', array( self::class, 'register_rewrite' ), 5 );
 		add_action( 'init', array( self::class, 'ensure_rewrite_version' ), 100 );
 		add_filter( 'query_vars', array( $this, 'query_vars' ) );
-		add_action( 'template_redirect', array( $this, 'serve' ) );
+		// Serve the advertised URI before redirect_canonical adds a permalink slash.
+		add_action( 'template_redirect', array( $this, 'serve' ), 5 );
 	}
 
 	/** Register the rewrite rule; public for activation-time flushing. */
@@ -113,7 +114,7 @@ final class ProtectedResourceMetadata {
 		return array(
 			'resource'                 => $connection['resource'],
 			'authorization_servers'    => array( $connection['platform_issuer'] ),
-			'scopes_supported'         => self::SCOPES,
+			'scopes_supported'         => \WPAuto\Connector\Publishing::enabled() ? array_merge( self::SCOPES, array( 'mcp:publish' ) ) : self::SCOPES,
 			'bearer_methods_supported' => array( 'header' ),
 		);
 	}

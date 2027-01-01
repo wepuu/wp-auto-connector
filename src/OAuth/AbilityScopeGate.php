@@ -44,7 +44,11 @@ final class AbilityScopeGate {
 			return $args;
 		}
 
-		$args['permission_callback'] = function ( ...$arguments ) use ( $original, $required ) {
+		$args['permission_callback'] = function ( ...$arguments ) use ( $original, $required, $ability_name ) {
+			if ( ( defined( 'WP_AUTO_M4_RESOURCE' ) || defined( 'WP_AUTO_M4_CLIENT' ) )
+				&& ! \WPAuto\Connector\Seo\M4Trial::allows( $this->context, $ability_name, $arguments[0] ?? null ) ) {
+				return false;
+			}
 			if ( $this->context->authenticated() && ! $this->context->allows( $required ) ) {
 				return new WP_Error(
 					'wp_auto_connector_insufficient_scope',

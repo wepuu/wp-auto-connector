@@ -121,7 +121,7 @@ final class AdminPairingController {
 	 */
 	private function authorize( string $action ): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( esc_html__( 'You are not allowed to manage this connection.', 'wepuu-auto-connector' ) );
+			wp_die( esc_html__( 'You are not allowed to manage this connection. / 你无权管理此连接。', 'wepuu-auto-connector' ) );
 		}
 		check_admin_referer( $action );
 	}

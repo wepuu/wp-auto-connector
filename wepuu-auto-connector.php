@@ -3,7 +3,7 @@
  * Plugin Name:       WePuu Auto Connector
  * Plugin URI:        https://wp-auto.com/
  * Description:       Connect WordPress to compatible AI clients through secure, permission-aware capabilities.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.9
  * Requires PHP:      8.1
  * Author:            WePuu
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'WP_AUTO_CONNECTOR_VERSION', '0.1.0' );
+define( 'WP_AUTO_CONNECTOR_VERSION', '0.1.1' );
 define( 'WP_AUTO_CONNECTOR_FILE', __FILE__ );
 define( 'WP_AUTO_CONNECTOR_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WP_AUTO_CONNECTOR_URL', plugin_dir_url( __FILE__ ) );
@@ -94,6 +94,10 @@ require_once WP_AUTO_CONNECTOR_DIR . 'src/Taxonomy/TaxonomyAssignmentService.php
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoProviderInterface.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoContract.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/RankMathSeoProvider.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/M4Trial.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/M4SeoProvider.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/YoastSeoProvider.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/AioseoProvider.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoProviderRegistry.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoReadService.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Seo/SeoMutationAuditStore.php';
@@ -131,6 +135,9 @@ if ( WPAuto\Connector\Mcp\McpAdapterLoader::load() ) {
 }
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Mcp/McpServerRegistrar.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Admin/AdminPage.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/PublishingCheck.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/ReviewCard.php';
+require_once WP_AUTO_CONNECTOR_DIR . 'src/Publishing.php';
 require_once WP_AUTO_CONNECTOR_DIR . 'src/Plugin.php';
 
 register_activation_hook( __FILE__, array( 'WPAuto\\Connector\\Plugin', 'activate' ) );

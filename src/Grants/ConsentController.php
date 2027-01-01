@@ -7,6 +7,8 @@
 
 namespace WPAuto\Connector\Grants;
 
+use WPAuto\Connector\Admin\Screen;
+use WPAuto\Connector\Admin\Vocabulary;
 use WPAuto\Connector\Pairing\ConnectionSettings;
 use WPAuto\Connector\Pairing\SiteIdentity;
 use WPAuto\Connector\Pairing\SiteIdentityRepository;
@@ -106,7 +108,17 @@ final class ConsentController {
 
 	/** Register the hidden, authenticated consent page. */
 	public function register_page(): void {
-		add_submenu_page( null, __( 'WePuu consent', 'wepuu-auto-connector' ), __( 'WePuu consent', 'wepuu-auto-connector' ), 'read', self::PAGE_SLUG, array( $this, 'render_page' ) );
+		// Keep the page hidden. WordPress passes the parent through string-only path helpers.
+		$hook = add_submenu_page( 'admin.php', __( 'WePuu consent', 'wepuu-auto-connector' ), __( 'WePuu consent', 'wepuu-auto-connector' ), 'read', self::PAGE_SLUG, array( $this, 'render_page' ) );
+		if ( $hook ) {
+			add_action( 'load-' . $hook, array( $this, 'prepare_page' ) );
+		}
+	}
+
+	/** Reject invalid requests before WordPress sends its admin header. */
+	public function prepare_page(): void {
+		$this->pending_request();
+		Screen::prepare();
 	}
 
 	/** Render the fragment bootstrap; the signed JWT never enters a URL query. */
@@ -125,11 +137,11 @@ final class ConsentController {
 				'nonce'    => $nonce,
 			)
 		);
-		$script    = "'use strict';const c=" . $config . ";const k='wepuu.consent.request';const p=new URLSearchParams(location.hash.slice(1));let r=p.get('request')||sessionStorage.getItem(k);history.replaceState(null,'',location.pathname+location.search);if(!r||r.length>16384){document.body.textContent='Invalid consent request.';}else if(!c.loggedIn){sessionStorage.setItem(k,r);location.replace(c.login);}else{sessionStorage.removeItem(k);const f=document.createElement('form');f.method='post';f.action=c.preview;for(const [n,v] of Object.entries({request:r,_wpnonce:c.nonce})){const i=document.createElement('input');i.type='hidden';i.name=n;i.value=v;f.appendChild(i);}document.body.appendChild(f);f.submit();}";
+		$script    = "'use strict';const c=" . $config . ";const k='wepuu.consent.request';const p=new URLSearchParams(location.hash.slice(1));let r=p.get('request')||sessionStorage.getItem(k);history.replaceState(null,'',location.pathname+location.search);if(!r||r.length>16384){document.body.textContent='Invalid consent request. / 授权请求无效。';}else if(!c.loggedIn){sessionStorage.setItem(k,r);location.replace(c.login);}else{sessionStorage.removeItem(k);const f=document.createElement('form');f.method='post';f.action=c.preview;for(const [n,v] of Object.entries({request:r,_wpnonce:c.nonce})){const i=document.createElement('input');i.type='hidden';i.name=n;i.value=v;f.appendChild(i);}document.body.appendChild(f);f.submit();}";
 		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- CSP SHA-256 source encoding.
 		$hash = base64_encode( hash( 'sha256', $script, true ) );
 		header( "Content-Security-Policy: default-src 'none'; script-src 'sha256-{$hash}'; base-uri 'none'; form-action 'self'" );
-		echo '<!doctype html><html><head><meta charset="utf-8"><title>' . esc_html__( 'WePuu consent', 'wepuu-auto-connector' ) . '</title></head><body><p>' . esc_html__( 'Preparing secure consent…', 'wepuu-auto-connector' ) . '</p><script>' . $script . '</script></body></html>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Script values are JSON encoded and CSP hash-bound.
+		echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>' . esc_html__( 'WePuu consent', 'wepuu-auto-connector' ) . '</title></head><body><p>' . esc_html__( 'Preparing secure consent… / 正在准备安全授权…', 'wepuu-auto-connector' ) . '</p><script>' . $script . '</script></body></html>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Script values are JSON encoded and CSP hash-bound.
 		exit;
 	}
 
@@ -137,7 +149,7 @@ final class ConsentController {
 	public function preview(): void {
 		$this->require_user();
 		if ( ! isset( $_POST['_wpnonce'] ) || ! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['_wpnonce'] ) ), 'wp_auto_connector_consent_preview' ) ) {
-			wp_die( esc_html__( 'Invalid consent session.', 'wepuu-auto-connector' ), '', array( 'response' => 403 ) );
+			wp_die( esc_html__( 'Invalid consent session. / 授权会话无效。', 'wepuu-auto-connector' ), '', array( 'response' => 403 ) );
 		}
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Compact JWT must remain byte exact and is verified below.
 		$request = isset( $_POST['request'] ) ? wp_unslash( $_POST['request'] ) : '';
@@ -145,30 +157,72 @@ final class ConsentController {
 			$claims = $this->verifier->verify( is_string( $request ) ? $request : '' );
 			$handle = $this->pending->create( $claims, get_current_user_id() );
 		} catch ( \Throwable ) {
-			wp_die( esc_html__( 'The consent request is invalid or expired.', 'wepuu-auto-connector' ), '', array( 'response' => 400 ) );
+			wp_die( esc_html__( 'The consent request is invalid or expired. / 授权请求无效或已过期。', 'wepuu-auto-connector' ), '', array( 'response' => 400 ) );
 		}
 		wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE_SLUG . '&consent=' . rawurlencode( $handle ) ), 303 );
 		exit;
 	}
 
-	/** Render the authenticated local decision page. */
-	public function render_page(): void {
+	/**
+	 * Check ownership and expiry without consuming the one-time decision.
+	 *
+	 * @return array{0:string,1:array<string,mixed>}
+	 */
+	private function pending_request(): array {
 		$this->require_user();
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only page; decision POSTs use distinct nonces.
 		$handle = isset( $_GET['consent'] ) ? sanitize_text_field( wp_unslash( $_GET['consent'] ) ) : '';
 		$claims = $this->pending->find( $handle, get_current_user_id() );
 		if ( null === $claims ) {
-			wp_die( esc_html__( 'The consent request is invalid or expired.', 'wepuu-auto-connector' ), '', array( 'response' => 400 ) );
+			wp_die( esc_html__( 'The consent request is invalid or expired. / 授权请求无效或已过期。', 'wepuu-auto-connector' ), '', array( 'response' => 400 ) );
 		}
-		echo '<div class="wrap"><h1>' . esc_html__( 'Approve WePuu access', 'wepuu-auto-connector' ) . '</h1>';
-		echo '<p><strong>' . esc_html__( 'Client:', 'wepuu-auto-connector' ) . '</strong> ' . esc_html( $claims['client_id'] ) . '</p><ul>';
-		foreach ( $claims['scopes'] as $scope ) {
-			echo '<li><code>' . esc_html( $scope ) . '</code></li>';
-		}
-		echo '</ul>';
-		$this->decision_form( 'wp_auto_connector_consent_approve', __( 'Approve', 'wepuu-auto-connector' ), $handle, 'button button-primary' );
-		$this->decision_form( 'wp_auto_connector_consent_deny', __( 'Deny', 'wepuu-auto-connector' ), $handle, 'button' );
-		echo '</div>';
+		return array( $handle, $claims );
+	}
+
+	/** Recheck the current user and expiry before rendering the decision. */
+	public function render_page(): void {
+		list( $handle, $claims ) = $this->pending_request();
+		?>
+		<div class="wrap wpa-console wpa-flow">
+			<?php Screen::bar(); ?>
+			<div class="wpa-main">
+				<section class="wpa-panel">
+					<div aria-hidden="true" class="wpa-link"><span class="wpa-mark"></span><span class="wpa-icon wpa-icon-link"></span><span class="wpa-icon wpa-icon-wp"></span></div>
+					<h1><?php Screen::text( ...Vocabulary::pair( 'approve_wepuu_access' ) ); ?></h1>
+					<p><?php Screen::text( ...Vocabulary::pair( 'check_the_client_id_and_requested_permissions' ) ); ?></p>
+					<h3><?php Screen::text( ...Vocabulary::pair( 'clientId' ) ); ?></h3>
+					<code dir="ltr"><?php echo esc_html( $claims['client_id'] ); ?></code>
+					<h3><?php Screen::text( ...Vocabulary::pair( 'requestedPermissions' ) ); ?></h3>
+					<?php
+					$descriptions = array(
+						'mcp:read'           => Vocabulary::pair( 'mcp:read' ),
+						'mcp:content.write'  => Vocabulary::pair( 'mcp:content.write' ),
+						'mcp:media.write'    => Vocabulary::pair( 'mcp:media.write' ),
+						'mcp:taxonomy.write' => Vocabulary::pair( 'mcp:taxonomy.write' ),
+						'mcp:seo.write'      => Vocabulary::pair( 'mcp:seo.write' ),
+						'mcp:publish'        => Vocabulary::pair( 'request_publication_scheduling_and_public_updates_for' ),
+					);
+					?>
+					<ul>
+						<?php foreach ( $claims['scopes'] as $scope ) : ?>
+							<li>
+								<?php if ( isset( $descriptions[ $scope ] ) ) : ?>
+									<?php Screen::text( ...$descriptions[ $scope ] ); ?>
+								<?php endif; ?>
+								<code dir="ltr"><?php echo esc_html( $scope ); ?></code>
+							</li>
+						<?php endforeach; ?>
+					</ul>
+					<div class="wpa-actions">
+						<?php
+						$this->decision_form( 'wp_auto_connector_consent_approve', Vocabulary::pair( 'allow' ), $handle, 'wpa-primary' );
+						$this->decision_form( 'wp_auto_connector_consent_deny', Vocabulary::pair( 'deny' ), $handle, 'wpa-secondary' );
+						?>
+					</div>
+				</section>
+			</div>
+		</div>
+		<?php
 	}
 
 	/** Approve the displayed request. */
@@ -213,7 +267,7 @@ final class ConsentController {
 			);
 			$target = $connection['control_origin'] . '/v1/consent/complete#result=' . SiteIdentity::base64url_encode( (string) wp_json_encode( $result ) );
 		} catch ( \Throwable ) {
-			wp_die( esc_html__( 'Consent could not be completed.', 'wepuu-auto-connector' ), '', array( 'response' => 400 ) );
+			wp_die( esc_html__( 'Consent could not be completed. / 未能完成授权。', 'wepuu-auto-connector' ), '', array( 'response' => 400 ) );
 		}
 		wp_redirect( $target, 303, 'WePuu Auto Connector' ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- Exact paired HTTPS origin is validated before storage.
 		exit;
@@ -222,22 +276,24 @@ final class ConsentController {
 	/**
 	 * Render one nonce-protected decision form.
 	 *
-	 * @param string $action    WordPress action name.
-	 * @param string $label     Button label.
-	 * @param string $handle    Opaque state handle.
-	 * @param string $css_class Button CSS class.
+	 * @param string               $action    WordPress action name.
+	 * @param array{string,string} $label     Button labels.
+	 * @param string               $handle    Opaque state handle.
+	 * @param string               $css_class Button CSS class.
 	 */
-	private function decision_form( string $action, string $label, string $handle, string $css_class ): void {
-		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline-block;margin-right:8px">';
+	private function decision_form( string $action, array $label, string $handle, string $css_class ): void {
+		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '">';
 		echo '<input type="hidden" name="action" value="' . esc_attr( $action ) . '"><input type="hidden" name="consent" value="' . esc_attr( $handle ) . '">';
 		wp_nonce_field( $action, '_wpnonce' );
-		echo '<button type="submit" class="' . esc_attr( $css_class ) . '">' . esc_html( $label ) . '</button></form>';
+		echo '<button type="submit" class="' . esc_attr( $css_class ) . '">';
+		Screen::text( ...$label );
+		echo '</button></form>';
 	}
 
 	/** Require an authenticated local user with the baseline read capability. */
 	private function require_user(): void {
 		if ( ! is_user_logged_in() || ! current_user_can( 'read' ) || 1 > get_current_user_id() ) {
-			wp_die( esc_html__( 'Authentication is required.', 'wepuu-auto-connector' ), '', array( 'response' => 403 ) );
+			wp_die( esc_html__( 'Authentication is required. / 请先登录。', 'wepuu-auto-connector' ), '', array( 'response' => 403 ) );
 		}
 	}
 }

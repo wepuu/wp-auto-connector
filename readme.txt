@@ -4,7 +4,7 @@ Tags: mcp, ai, automation, remote management, developer tools
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -26,15 +26,19 @@ Phase 1.5.1 through Phase 1.5.3 add authenticated Category Create, Tag Create, a
 
 Phase 1.6 adds provider-neutral `wp-auto-seo-get` and draft-only `wp-auto-seo-update`, extending the Direct MCP runtime to exactly 23 ordered tools. Get reads bounded explicit title, description, canonical URL, focus keywords, and index/follow data on authorized built-in Posts/Pages. Update is restricted to authorized drafts and uses a best-effort state token plus final-state verification. Rank Math 1.0.278 is the only admitted provider; provider-native MCP/REST, arbitrary metadata, published-content SEO mutation, and outbound requests remain unavailable.
 
-No publish, delete, arbitrary content/file write, generic URL fetching, cloud, telemetry, or automation operation is included. Remote import runs only when an authenticated caller explicitly invokes it with a caller-selected URL; it is not a background or WP-Auto Cloud request.
+The default tool catalog does not publish or delete posts. Experimental publishing checks are restricted to explicitly configured local environments and are not part of the public service.
 
 = Privacy and external services =
 
-The plugin does not contact WP-Auto automatically after installation or activation. After an administrator explicitly enables and completes WePuu Platform pairing, the site may fetch the paired platform issuer's public JWKS over HTTPS when verifying a compact signed revocation event. That request sends no WordPress content, MCP input/output, password, cookie, access token, or refresh token; the platform can observe the site's egress IP and HTTP user agent. The paired platform may send content-free signed revocation metadata to the fixed site endpoint. Disabling or removing the pairing stops this integration.
+You can use the connector with a WordPress Application Password without pairing. Installation and activation do not contact WP-Auto. Site content and MCP tool arguments and results travel directly between your site and your chosen client. Review your client's privacy policy before connecting.
+
+If an administrator enables pairing and starts Connect, the browser sends the site MCP address, tenant identifier and a one-time verifier to the configured control service. Pairing uses challenges, site identifiers, public keys and signed proofs to verify the site. During authorization the issuer processes account, client, site, permission and grant identifiers. The browser returns your approval or denial and signed proof. The service can send signed revocation events to the site. The site can request public signing keys from the paired issuer to verify access tokens and revocations. The issuer can observe the site's IP address and HTTP user agent. WordPress passwords, Application Passwords, private site keys and post content are not sent to WP-Auto.
+
+For the WP-Auto service see [WP-Auto](https://auth.wpauto.cc/), [Terms](https://auth.wpauto.cc/terms) and [Privacy and retention](https://auth.wpauto.cc/privacy). Confirm the operator and its policies before pairing a different endpoint. Disconnect in WordPress to remove local trust. Revoke the grant in the service as well. Disconnecting does not erase the operator's records or revoke separate WordPress Application Passwords.
+
+In a locally enabled publishing trial, approval also checks the grant at the issuer using a signed challenge with the site, tenant, account, client, grant and resource identifiers. Article content stays on the site.
 
 When an authenticated caller invokes the remote image import tool, the WordPress site makes a bounded HTTP(S) request to the caller-selected public destination to retrieve one image. The destination can observe the site's egress IP and WordPress HTTP user agent. The request does not include caller credentials, cookies, authorization headers, or arbitrary client headers. WP-Auto Platform does not proxy that image.
-
-Future optional cloud features will require explicit administrator action before any site data is transmitted. Before those features are released, this section will document what data is sent, when it is sent, why it is required, and links to the applicable service terms and privacy policy.
 
 == Installation ==
 
@@ -48,7 +52,7 @@ Future optional cloud features will require explicit administrator action before
 
 = Does this version connect to an external service? =
 
-Yes, but only after explicit action: remote image import contacts the caller-selected destination, and an administrator-enabled WePuu Platform pairing permits bounded public-JWKS retrieval plus signed revocation delivery. Neither path sends WordPress content or MCP tool data to WePuu Platform.
+Only when you initiate a supported action. See Privacy and external services for pairing, key retrieval, revocations and caller-selected remote image imports.
 
 = Is the plugin free? =
 
@@ -56,7 +60,12 @@ The WordPress connector is distributed under GPLv2 or later. Optional hosted WP-
 
 == Changelog ==
 
+= 0.1.1 =
+* Added bilingual administration and consent screens, resource-bound authorization checks and signed revocation support.
+* Preserved direct access with WordPress Application Passwords and local capability checks.
+
 = 0.1.0 =
+* Documented optional OAuth pairing, signed authorization and revocation, and independent Application Password access.
 * Initial project skeleton.
 * Added activation compatibility checks.
 * Added the Phase 1.1 direct MCP server foundation.

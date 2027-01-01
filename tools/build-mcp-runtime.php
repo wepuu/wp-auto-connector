@@ -7,7 +7,12 @@
 
 declare(strict_types=1);
 
-$project_root = dirname(__DIR__);
+$fresh = ($argv[1] ?? '') === '--fresh-package';
+$project_root = $fresh ? getcwd() : dirname(__DIR__);
+if (false === $project_root || ($fresh && ! is_file($project_root . '/wepuu-auto-connector.php'))) {
+    fwrite(STDERR, "Missing package root.\n");
+    exit(1);
+}
 $vendor_root  = $project_root . DIRECTORY_SEPARATOR . 'vendor';
 $target_root  = $vendor_root . DIRECTORY_SEPARATOR . 'wp-auto-mcp-runtime';
 $lock_file    = $project_root . DIRECTORY_SEPARATOR . 'composer.lock';
@@ -27,6 +32,11 @@ $required_versions = array(
 	'wordpress/mcp-adapter'  => '0.6.1',
 	'wordpress/php-mcp-schema' => '0.1.3',
 );
+// Also enforce the reviewed JWT version without adding it to the prefixed MCP runtime.
+$approved_versions = $required_versions + array(
+	'firebase/php-jwt' => '7.2.0',
+	'automattic/jetpack-autoloader' => '5.0.23',
+);
 $locked_versions = array();
 
 foreach ($lock['packages'] as $package) {
@@ -34,12 +44,16 @@ foreach ($lock['packages'] as $package) {
 		continue;
 	}
 	$name = (string) $package['name'];
-	if (isset($required_versions[$name])) {
+	if ($fresh && ! isset($approved_versions[$name])) {
+		fwrite(STDERR, "Unreviewed runtime dependency.\n");
+		exit(1);
+	}
+	if (isset($approved_versions[$name])) {
 		$locked_versions[$name] = ltrim((string) $package['version'], 'v');
 	}
 }
 
-foreach ($required_versions as $package => $required_version) {
+foreach ($approved_versions as $package => $required_version) {
 	if (($locked_versions[$package] ?? '') !== $required_version) {
 		fwrite(STDERR, sprintf("Expected %s %s in composer.lock.\n", $package, $required_version));
 		exit(1);
@@ -110,6 +124,9 @@ function wp_auto_copy_private_tree(string $source, string $destination): void {
 		RecursiveIteratorIterator::SELF_FIRST
 	);
 	foreach ($iterator as $item) {
+		if ($item->isLink()) {
+			throw new RuntimeException('Unexpected link in private runtime source.');
+		}
 		$relative = substr($item->getPathname(), strlen($source) + 1);
 		$target   = $destination . DIRECTORY_SEPARATOR . $relative;
 		if ($item->isDir()) {
@@ -129,7 +146,13 @@ function wp_auto_copy_private_tree(string $source, string $destination): void {
 }
 
 try {
-	wp_auto_remove_generated_directory($target_root, $vendor_root);
+	if ($fresh) {
+		if (file_exists($target_root) || is_link($target_root) || is_link($vendor_root)) {
+			throw new RuntimeException('Package runtime must start empty.');
+		}
+	} else {
+		wp_auto_remove_generated_directory($target_root, $vendor_root);
+	}
 	if (! mkdir($target_root, 0777, true) && ! is_dir($target_root)) {
 		throw new RuntimeException('Could not create the private runtime directory.');
 	}

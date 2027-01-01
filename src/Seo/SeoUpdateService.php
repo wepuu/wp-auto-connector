@@ -117,6 +117,10 @@ final class SeoUpdateService {
 			return $this->conflict();
 		}
 
+		if ( $provider instanceof M4SeoProvider && ! $provider->supports( $desired ) ) {
+			return $this->unsupported_state();
+		}
+
 		$snapshot = $this->protected_snapshot( $post );
 		if ( null === $snapshot ) {
 			return $this->unsupported_state();

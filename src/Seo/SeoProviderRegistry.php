@@ -31,6 +31,11 @@ final class SeoProviderRegistry {
 	 */
 	public function __construct( ?array $providers = null ) {
 		$this->providers = $providers ?? array( new RankMathSeoProvider() );
+		$local           = defined( 'WP_AUTO_M4_LOCAL' ) && true === WP_AUTO_M4_LOCAL && 'local' === wp_get_environment_type();
+		if ( null === $providers && ( $local || ( defined( 'WP_AUTO_M4_RESOURCE' ) && M4Trial::matches() ) ) ) {
+			$this->providers[] = new YoastSeoProvider();
+			$this->providers[] = new AioseoProvider();
+		}
 	}
 
 	/**

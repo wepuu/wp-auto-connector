@@ -1,0 +1,52 @@
+/* Native language controls also work inside a script-free review document. */
+.wpa-review .wpa-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.wpa-review .wpa-brand { display:inline-flex; align-items:center; gap:10px; font-size:21px; font-weight:700; letter-spacing:-.7px; color:#fff; }
+.wpa-review .wpa-language { display:flex; background:#0c0f16; border:1px solid #303644; padding:3px; border-radius:10px; }
+.wpa-review .wpa-language label { position:relative; display:grid; place-items:center; cursor:pointer; padding:6px 12px; min-height:32px; font-size:13px; font-weight:500; line-height:1.45; color:#afb9cc; border-radius:7px; }
+.wpa-review .wpa-language input[type="radio"] { position:absolute; width:1px; height:1px; opacity:0; margin:0; }
+.wpa-review .wpa-language label:hover { color:white; }
+.wpa-review .wpa-language label:has(:checked) { background:#22365b; box-shadow:inset 0 0 0 1px #304b7a; color:#deebff; }
+.wpa-review .wpa-language label:has(:focus-visible), .wpa-review :is(button,a,input):focus-visible { outline:3px solid #91bdff; outline-offset:3px; }
+.wpa-review .wpa-zh { display:none; }
+.wpa-review:has(.wpa-language [value="zh-CN"]:checked) .wpa-zh { display:inline; }
+.wpa-review:has(.wpa-language [value="zh-CN"]:checked) .wpa-en { display:none; }
+.wpa-review button { box-sizing:border-box; font:inherit; cursor:pointer; font-weight:550; font-size:14px; line-height:1.45; padding:10px 18px; border:1px solid #364154; border-radius:9px; color:#e2ecff; background:#1d2534; }
+.wpa-review button:hover { filter:brightness(1.14); }
+.wpa-review button:disabled { opacity:.6; cursor:wait; }
+.wpa-review button:is(.wpa-primary,[value="approve"],#session) { background:linear-gradient(#3979f9,#215cdc); border-color:#588fff; box-shadow:0 3px 14px #114bb52b,inset 0 1px #ffffff1a; color:white; }
+@media (max-width:480px) {
+	.wpa-review .wpa-language label { padding:7px 9px; }
+	.wpa-review .wpa-brand { font-size:18px; }
+}
+* { box-sizing:border-box; }
+html {
+/* shared:start */
+	--wpa-bg:#090b10;
+	--wpa-side:#0c0e14;
+	--wpa-card:#12151c;
+	--wpa-line:#272b35;
+	--wpa-soft:#232731;
+	--wpa-sub:#b2b9c9;
+	--wpa-quiet:#949eb0;
+	--wpa-blue:#90b7ff;
+	--wpa-ink:#f6f8fc;
+	--wpa-green:#51dfb0;
+	--wpa-red:#ff898e;
+	--wpa-r:14px;
+	--wpa-g:20px;
+	--wpa-pad:24px;
+/* shared:end */
+	background:radial-gradient(ellipse at 50% 0%,#132b5e,transparent 55%),var(--wpa-bg); min-height:100%; color-scheme:dark; font:15px/1.6 system-ui,sans-serif; color:var(--wpa-ink); }
+body { max-width:46rem; margin:clamp(12px,5vw,52px) auto; padding:clamp(16px,4vw,36px); background:var(--wpa-card); border:1px solid var(--wpa-line); border-radius:16px; overflow-wrap:anywhere; }
+.wpa-bar { padding-bottom:20px; margin-bottom:22px; border-bottom:1px solid var(--wpa-line); }
+.wpa-brand::after { content:"/ WordPress"; color:#9eacce; font-size:14px; letter-spacing:0; font-weight:500; }
+h1 { font-size:14px; background:#1c2c48; color:#a5c7ff; display:inline-block; margin:0; padding:4px 12px; border-radius:24px; }
+h2 { font-size:1.5rem; line-height:1.35; margin:14px 0; }
+h3, h4 { margin:22px 0 6px; color:#b9c7e5; font-size:.95rem; }
+h4 { color:#60dfbb; }
+h3 + div, h4 + div { border:1px solid #2d3442; background:#0e1118; border-radius:9px; padding:12px; }
+h4 + div { border-color:#255649; background:#102322; }
+p { color:#b2bfd5; margin:8px 0 16px; }
+div:empty::after { content:"–"; color:#a2aec7; }
+form { margin-top:26px; padding-top:20px; border-top:1px solid var(--wpa-line); display:flex; gap:12px; flex-wrap:wrap; }
+@media(max-width:48rem) { body { margin:10px; } button { width:100%; } }

@@ -8,6 +8,18 @@
 declare(strict_types=1);
 
 $project_root = dirname(__DIR__);
+$audit_only = ($argv[1] ?? '') === '--audit-only';
+if ($argc !== ($audit_only ? 2 : 1)) {
+    wp_auto_release_fail('Use the default build or --audit-only.');
+}
+if (! $audit_only) {
+    $status = array();
+    exec('git --no-optional-locks -C ' . escapeshellarg($project_root) . ' status --porcelain --untracked-files=all', $status, $result);
+    if (0 !== $result || $status || ! is_dir($project_root . '/.git') && ! is_file($project_root . '/.git')) {
+        wp_auto_release_fail('Release requires a clean checkout. Use --audit-only for local verification.');
+    }
+}
+
 $build_id     = getenv('WEPUU_BUILD_ID') ?: 'phase-1-7-2-fixed';
 if (! preg_match('/^[a-z0-9][a-z0-9.-]*$/', $build_id)) {
 	fwrite(STDERR, "WEPUU_BUILD_ID must contain only lowercase letters, digits, dots, or hyphens.\n");
@@ -15,7 +27,7 @@ if (! preg_match('/^[a-z0-9][a-z0-9.-]*$/', $build_id)) {
 }
 $build_root   = $project_root . DIRECTORY_SEPARATOR . 'build' . DIRECTORY_SEPARATOR . $build_id;
 $package_root = $build_root . DIRECTORY_SEPARATOR . 'wepuu-auto-connector';
-$zip_path     = $build_root . DIRECTORY_SEPARATOR . 'wepuu-auto-connector.zip';
+$zip_path     = $build_root . DIRECTORY_SEPARATOR . ($audit_only ? 'local-audit-only.zip' : 'wepuu-auto-connector.zip');
 $manifest_path = $build_root . DIRECTORY_SEPARATOR . 'manifest.json';
 
 if (! class_exists('ZipArchive')) {
@@ -65,6 +77,9 @@ function wp_auto_release_copy_tree(string $source, string $destination): void {
 		$relative = substr($item->getPathname(), strlen($source) + 1);
 		$target   = $destination . DIRECTORY_SEPARATOR . $relative;
 
+		if ($item->isLink()) {
+			wp_auto_release_fail('Symbolic link in source tree.');
+		}
 		if ($item->isDir()) {
 			wp_auto_release_mkdir($target);
 			continue;
@@ -106,6 +121,9 @@ function wp_auto_release_add_tree(ZipArchive $archive, string $source, string $a
 	);
 
 	foreach ($iterator as $item) {
+		if ($item->isLink()) {
+			wp_auto_release_fail('Symbolic link in package.');
+		}
 		if (! $item->isFile()) {
 			continue;
 		}
@@ -193,6 +211,14 @@ function wp_auto_release_verify_archive(string $zip_path): int {
 		'wepuu-auto-connector/uninstall.php',
 		'wepuu-auto-connector/composer.json',
 		'wepuu-auto-connector/composer.lock',
+		'wepuu-auto-connector/LICENSE',
+		'wepuu-auto-connector/readme.txt',
+		'wepuu-auto-connector/src/Admin/assets/connector.css',
+		'wepuu-auto-connector/src/Admin/assets/connector.js',
+		'wepuu-auto-connector/src/Admin/assets/Inter-LICENSE.txt',
+		'wepuu-auto-connector/vendor/firebase/php-jwt/src/JWT.php',
+		'wepuu-auto-connector/vendor/wp-auto-mcp-runtime/LICENSE-MCP-ADAPTER.md',
+		'wepuu-auto-connector/vendor/wp-auto-mcp-runtime/LICENSE-PHP-MCP-SCHEMA.md',
 		'wepuu-auto-connector/vendor/autoload.php',
 		'wepuu-auto-connector/vendor/wp-auto-mcp-runtime/autoload.php',
 	);
@@ -203,6 +229,17 @@ function wp_auto_release_verify_archive(string $zip_path): int {
 	}
 
 	return count($entries);
+}
+
+$header = (string) file_get_contents($project_root . '/wepuu-auto-connector.php');
+$readme = (string) file_get_contents($project_root . '/readme.txt');
+if (! preg_match('/^ \* Version:\s+(\d+\.\d+\.\d+)\s*$/m', $header, $match)
+    || ! str_contains($header, "define( 'WP_AUTO_CONNECTOR_VERSION', '" . $match[1] . "' );")
+    || ! preg_match('/^Stable tag: ' . preg_quote($match[1], '/') . '\s*$/m', $readme)
+    || ! str_contains($readme, '= ' . $match[1] . ' =')
+    || ! str_contains($readme, 'https://auth.wpauto.cc/terms')
+    || ! str_contains($readme, 'https://auth.wpauto.cc/privacy')) {
+    wp_auto_release_fail('Version or service disclosure mismatch.');
 }
 
 $root_files = array(
@@ -221,15 +258,6 @@ foreach ($root_files as $file) {
 	}
 }
 
-$runtime_manifest_path = $project_root . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'wp-auto-mcp-runtime' . DIRECTORY_SEPARATOR . 'manifest.json';
-if (! is_file($runtime_manifest_path)) {
-	wp_auto_release_fail('The private MCP runtime is missing. Run composer run build:mcp-runtime first.');
-}
-$runtime_manifest = json_decode((string) file_get_contents($runtime_manifest_path), true);
-if (! is_array($runtime_manifest) || '0.6.1' !== ($runtime_manifest['packages']['wordpress/mcp-adapter'] ?? '') || '0.1.3' !== ($runtime_manifest['packages']['wordpress/php-mcp-schema'] ?? '')) {
-	wp_auto_release_fail('The private MCP runtime does not match Adapter 0.6.1 and Schema 0.1.3.');
-}
-
 wp_auto_release_mkdir($package_root);
 foreach ($root_files as $file) {
 	if (! copy($project_root . DIRECTORY_SEPARATOR . $file, $package_root . DIRECTORY_SEPARATOR . $file)) {
@@ -246,10 +274,16 @@ if (0 !== $exit_code) {
 	wp_auto_release_fail('Production Composer install failed.');
 }
 
-wp_auto_release_copy_tree(
-	$project_root . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'wp-auto-mcp-runtime',
-	$package_root . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'wp-auto-mcp-runtime'
+// Build from the package's own locked, production-only dependencies.
+$runtime = proc_open(
+    array(PHP_BINARY, __DIR__ . '/build-mcp-runtime.php', '--fresh-package'),
+    array(STDIN, STDOUT, STDERR),
+    $pipes,
+    $package_root
 );
+if (! is_resource($runtime) || 0 !== proc_close($runtime)) {
+    wp_auto_release_fail('Package runtime generation failed.');
+}
 
 $public_adapter_entry = $package_root . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'wordpress' . DIRECTORY_SEPARATOR . 'mcp-adapter' . DIRECTORY_SEPARATOR . 'mcp-adapter.php';
 if (is_file($public_adapter_entry) && ! unlink($public_adapter_entry)) {
@@ -266,11 +300,14 @@ if (true !== $archive->open($zip_path, ZipArchive::CREATE | ZipArchive::OVERWRIT
 	wp_auto_release_fail('Could not create the release ZIP.');
 }
 $manifest_files = wp_auto_release_add_tree($archive, $package_root, 'wepuu-auto-connector', $mtime);
-$archive->close();
+if (! $archive->close()) {
+    wp_auto_release_fail('Archive finalization failed.');
+}
 
 $entry_count = wp_auto_release_verify_archive($zip_path);
 $manifest   = array(
-	'source_commit' => wp_auto_release_source_commit($project_root),
+	'source_commit' => $audit_only ? null : wp_auto_release_source_commit($project_root),
+	'audit_only' => $audit_only,
 	'package_root'  => 'wepuu-auto-connector/',
 	'private_runtime' => '0.6.1',
 	'file_count'    => count($manifest_files),
